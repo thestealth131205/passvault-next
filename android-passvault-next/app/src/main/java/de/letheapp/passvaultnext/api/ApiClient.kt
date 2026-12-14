@@ -6,7 +6,6 @@ import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Response
-import com.jakewharton.retrofit2.converter.kotlinx.serialization.KotlinSerializationConverterFactory
 import retrofit2.Retrofit
 import retrofit2.create
 
@@ -32,7 +31,9 @@ object ApiClient {
         val retrofit = Retrofit.Builder()
             .baseUrl(normalizedBaseUrl)
             .client(okHttpClient)
-            .addConverterFactory(KotlinSerializationConverterFactory.create(json, contentType))
+            .addConverterFactory(
+                com.jakewharton.retrofit2.converter.kotlinx.serialization.create(json, contentType),
+            )
             .build()
 
         return retrofit.create()
