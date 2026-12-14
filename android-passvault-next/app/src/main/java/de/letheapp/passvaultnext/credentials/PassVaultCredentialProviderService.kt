@@ -9,30 +9,32 @@ import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.provider.BeginCreateCredentialRequest
 import androidx.credentials.provider.BeginCreateCredentialResponse
 import androidx.credentials.provider.BeginCreatePasswordCredentialRequest
+import androidx.credentials.provider.BeginCreatePublicKeyCredentialRequest
 import androidx.credentials.provider.BeginGetCredentialRequest
 import androidx.credentials.provider.BeginGetCredentialResponse
 import androidx.credentials.provider.BeginGetPasswordOption
+import androidx.credentials.provider.BeginGetPublicKeyCredentialOption
 import androidx.credentials.provider.CreateEntry
 import androidx.credentials.provider.CredentialEntry
 import androidx.credentials.provider.CredentialProviderService
 import androidx.credentials.provider.PasswordCredentialEntry
 import androidx.credentials.provider.ProviderClearCredentialStateRequest
+import androidx.credentials.provider.PublicKeyCredentialEntry
+import androidx.credentials.webauthn.PublicKeyCredentialRequestOptions
 import de.letheapp.passvaultnext.PassVaultApplication
 import de.letheapp.passvaultnext.data.SessionStatus
 
 /**
- * Credential-Manager-Provider für klassische Passwort-Credentials (Schritt 3 des Bauplans).
- *
- * Wichtige Abgrenzung nach docs/crypto-spec.md Abschnitt 12: **Passkey-Krypto ist ausdrücklich
- * nicht Teil dieser Spezifikation** (WebAuthn/ES256-Schlüsseltypen sind nicht Teil der
- * MK→AWK→ASK→VK-Hierarchie und brauchen eigene Dokumentation, die noch aussteht). Dieser Provider
- * beantwortet daher `BeginGetPublicKeyCredentialOption`/`BeginCreatePublicKeyCredentialRequest`
- * bewusst mit einer expliziten "nicht unterstützt"-Antwort statt einer Immitation ohne echte
- * WebAuthn-Krypto dahinter — das wäre schlimmer als gar keine Unterstützung.
+ * Credential-Manager-Provider für Passwort- und Passkey-Credentials (Schritt 3 des Bauplans,
+ * Passkey-Zweig nach docs/crypto-spec.md Abschnitt 12).
  *
  * Für normale Passwort-Credentials greift dieser Service auf denselben entschlüsselten
  * Tresor-Zustand zu wie [de.letheapp.passvaultnext.autofill.PassVaultAutofillService] und die
- * UI — keine eigene Netzwerk-/Krypto-Logik.
+ * UI — keine eigene Netzwerk-/Krypto-Logik. Für `publicKey`-Optionen liefert er nur Metadaten aus
+ * [de.letheapp.passvaultnext.data.PasskeyRepository]s lokalem Cache (keine Biometrie/Signatur an
+ * dieser Stelle); die eigentliche Schlüsseloperation (inkl. `rp_id`/Origin-Prüfung und
+ * Biometrie-Scan) passiert erst in [CreatePublicKeyCredentialActivity]/[GetPublicKeyCredentialActivity],
+ * nachdem der Nutzer einen Eintrag im Systemdialog ausgewählt hat.
  */
 class PassVaultCredentialProviderService : CredentialProviderService() {
 
@@ -44,6 +46,7 @@ class PassVaultCredentialProviderService : CredentialProviderService() {
         val app = PassVaultApplication.from(this)
         val session = app.sessionManager
         val vaultRepository = app.vaultRepository
+        val passkeyRepository = app.passkeyRepository
 
         if (session == null || vaultRepository == null || session.state.value.status != SessionStatus.UNLOCKED) {
             callback.onResult(BeginGetCredentialResponse(credentialEntries = emptyList(), actions = emptyList()))
@@ -52,20 +55,55 @@ class PassVaultCredentialProviderService : CredentialProviderService() {
 
         val entries = mutableListOf<CredentialEntry>()
         for (option in request.beginGetCredentialOptions) {
-            if (option !is BeginGetPasswordOption) {
-                continue
-            }
-            for ((itemId, item) in vaultRepository.state.value.decryptedItems) {
-                val pendingIntent = GetPasswordCredentialActivity.buildPendingIntent(this, itemId)
-                val entry = PasswordCredentialEntry.Builder(
-                    this,
-                    item.username.ifBlank { item.title },
-                    pendingIntent,
-                    option,
-                )
-                    .setDisplayName(item.title)
-                    .build()
-                entries.add(entry)
+            when (option) {
+                is BeginGetPasswordOption -> {
+                    for ((itemId, item) in vaultRepository.state.value.decryptedItems) {
+                        val pendingIntent = GetPasswordCredentialActivity.buildPendingIntent(this, itemId)
+                        val entry = PasswordCredentialEntry.Builder(
+                            this,
+                            item.username.ifBlank { item.title },
+                            pendingIntent,
+                            option,
+                        )
+                            .setDisplayName(item.title)
+                            .build()
+                        entries.add(entry)
+                    }
+                }
+
+                is BeginGetPublicKeyCredentialOption -> {
+                    if (passkeyRepository == null) continue
+                    val requestOptions = try {
+                        PublicKeyCredentialRequestOptions(option.requestJson)
+                    } catch (e: Exception) {
+                        continue
+                    }
+                    val rpId = requestOptions.rpId ?: continue
+                    val allowedIds = extractAllowCredentialIds(requestOptions.json)
+
+                    for (credential in passkeyRepository.credentialsForRpId(rpId)) {
+                        if (allowedIds.isNotEmpty() && credential.credentialIdB64u !in allowedIds) {
+                            continue
+                        }
+                        val pendingIntent = GetPublicKeyCredentialActivity.buildPendingIntent(
+                            this,
+                            credential.credentialIdB64u,
+                            rpId,
+                            option.requestJson,
+                        )
+                        val entry = PublicKeyCredentialEntry.Builder(
+                            this,
+                            credential.userName.ifBlank { credential.userDisplayName },
+                            pendingIntent,
+                            option,
+                        )
+                            .setDisplayName(credential.userDisplayName)
+                            .build()
+                        entries.add(entry)
+                    }
+                }
+
+                else -> continue
             }
         }
 
@@ -77,15 +115,6 @@ class PassVaultCredentialProviderService : CredentialProviderService() {
         cancellationSignal: CancellationSignal,
         callback: OutcomeReceiver<BeginCreateCredentialResponse, CreateCredentialException>,
     ) {
-        if (request !is BeginCreatePasswordCredentialRequest) {
-            callback.onError(
-                CreateCredentialUnsupportedException(
-                    "Passkey-/Public-Key-Credentials sind laut docs/crypto-spec.md Abschnitt 12 noch nicht implementiert.",
-                ),
-            )
-            return
-        }
-
         val app = PassVaultApplication.from(this)
         val vaultRepository = app.vaultRepository
         if (vaultRepository?.state?.value?.activeVaultId == null) {
@@ -93,9 +122,40 @@ class PassVaultCredentialProviderService : CredentialProviderService() {
             return
         }
 
-        val pendingIntent = CreatePasswordCredentialActivity.buildPendingIntent(this)
+        val pendingIntent = when (request) {
+            is BeginCreatePasswordCredentialRequest -> CreatePasswordCredentialActivity.buildPendingIntent(this)
+            is BeginCreatePublicKeyCredentialRequest -> {
+                if (app.passkeyRepository == null) {
+                    callback.onError(CreateCredentialUnsupportedException("Passkey-Repository nicht verfügbar."))
+                    return
+                }
+                CreatePublicKeyCredentialActivity.buildPendingIntent(this)
+            }
+            else -> {
+                callback.onError(CreateCredentialUnsupportedException("Nicht unterstützter Credential-Typ: ${request.type}"))
+                return
+            }
+        }
+
         val createEntry = CreateEntry("PassVault Next", pendingIntent)
         callback.onResult(BeginCreateCredentialResponse(createEntries = listOf(createEntry)))
+    }
+
+    /**
+     * `PublicKeyCredentialRequestOptions` (androidx.credentials.webauthn) bildet nur die für die
+     * Signatur selbst nötigen Felder ab (`challenge`/`rpId`/`userVerification`) — `allowCredentials`
+     * fehlt, daher wird es hier direkt aus dem rohen Request-JSON gelesen (WebAuthn-§5.1.4-Format:
+     * `allowCredentials: [{ id: "<base64url>", type: "public-key", ... }]`).
+     */
+    private fun extractAllowCredentialIds(json: org.json.JSONObject): Set<String> {
+        val array = json.optJSONArray("allowCredentials") ?: return emptySet()
+        val result = mutableSetOf<String>()
+        for (i in 0 until array.length()) {
+            val entry = array.optJSONObject(i) ?: continue
+            val id = entry.optString("id", "")
+            if (id.isNotEmpty()) result.add(id)
+        }
+        return result
     }
 
     override fun onClearCredentialStateRequest(

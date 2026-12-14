@@ -3,6 +3,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!--
       Nur für API 26-28 benötigt, damit CrashHandler.kt das Crashlog per klassischem File-API
       in den öffentlichen Documents-Ordner schreiben kann (ab API 29 greift Scoped Storage,
@@ -64,12 +65,19 @@
             android:name=".credentials.CreatePasswordCredentialActivity"
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <activity
+            android:name=".credentials.CreatePublicKeyCredentialActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <activity
+            android:name=".credentials.GetPublicKeyCredentialActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!--
           Credential Manager / Passkey-Provider (Schritt 3 laut CLAUDE.md-Bauplan). Passkey-Krypto
-          (ES256/EdDSA, WebAuthn) ist laut Abschnitt 12 der Krypto-Spezifikation ausdrücklich NICHT
-          Teil der MK→AWK→ASK→VK-Hierarchie — eigene Dokumentation folgt, sobald dieser Provider
-          über das Grundgerüst hinaus ausgebaut wird.
+          (ES256, WebAuthn) nach Abschnitt 12 der Krypto-Spezifikation — eigene Schlüsselhierarchie
+          (MEK/KEK/DEK), bewusst getrennt von der MK→AWK→ASK→VK-Hierarchie für Tresor-Items.
         -->
         <service
             android:name=".credentials.PassVaultCredentialProviderService"

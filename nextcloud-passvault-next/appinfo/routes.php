@@ -35,5 +35,12 @@ return [
         ['name' => 'attachment#create', 'url' => '/api/v1/items/{itemId}/attachments', 'verb' => 'POST'],
         ['name' => 'attachment#show', 'url' => '/api/v1/attachments/{attachmentId}', 'verb' => 'GET'],
         ['name' => 'attachment#destroy', 'url' => '/api/v1/attachments/{attachmentId}', 'verb' => 'DELETE'],
+
+        ['name' => 'passkey#getHeader', 'url' => '/api/v1/passkeys/header', 'verb' => 'GET'],
+        ['name' => 'passkey#putHeader', 'url' => '/api/v1/passkeys/header', 'verb' => 'PUT'],
+        ['name' => 'passkey#index', 'url' => '/api/v1/passkeys', 'verb' => 'GET'],
+        ['name' => 'passkey#create', 'url' => '/api/v1/passkeys', 'verb' => 'POST'],
+        ['name' => 'passkey#update', 'url' => '/api/v1/passkeys/{credentialId}', 'verb' => 'PUT'],
+        ['name' => 'passkey#destroy', 'url' => '/api/v1/passkeys/{credentialId}', 'verb' => 'DELETE'],
     ],
 ];

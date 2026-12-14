@@ -18,6 +18,7 @@ import de.letheapp.passvaultnext.crypto.Constants
 import de.letheapp.passvaultnext.crypto.ItemPlaintext
 import de.letheapp.passvaultnext.crypto.KeyHierarchy
 import de.letheapp.passvaultnext.crypto.RotationAttachmentInput
+import de.letheapp.passvaultnext.importer.CsvExporter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -263,6 +264,32 @@ class VaultRepository(private val api: PassVaultApi, private val session: Sessio
         )
         session.registerVaultKey(vaultId, rotation.newVk)
         selectVault(vaultId)
+    }
+
+    /**
+     * Baut eine CSV mit allen entschlüsselten Einträgen über alle Tresore hinweg (Export-Flow,
+     * Gegenstück zum CSV-Import). [selectVault] lädt Items nur lazy pro Tresor und setzt dabei
+     * global `activeVaultId` — hier wird daher jeder Tresor nacheinander selektiert, um ihn zu
+     * laden, und am Ende der zuvor aktive Tresor wiederhergestellt, damit der Export keine
+     * sichtbare Seitenwirkung auf die restliche UI hat.
+     */
+    suspend fun exportAllItemsAsCsv(): String {
+        val originalActiveVaultId = _state.value.activeVaultId
+        val allItems = mutableListOf<ItemPlaintext>()
+
+        for (vault in _state.value.vaults) {
+            selectVault(vault.vaultId)
+            val items = _state.value.itemsByVault[vault.vaultId] ?: emptyList()
+            for (item in items) {
+                _state.value.decryptedItems[item.itemId]?.let { allItems.add(it) }
+            }
+        }
+
+        if (originalActiveVaultId != null && originalActiveVaultId != _state.value.activeVaultId) {
+            selectVault(originalActiveVaultId)
+        }
+
+        return CsvExporter.buildCsv(allItems)
     }
 
     private suspend fun refreshActiveVaultMetadata() {

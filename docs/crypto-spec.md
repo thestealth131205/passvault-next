@@ -319,18 +319,212 @@ vollständig kontrollieren), aber reduziert das Zeitfenster, in dem Schlüsselma
 durch einen Debugger, Core-Dump oder eine Speicher-Schwachstelle in einer anderen Komponente
 derselben Plattform extrahierbar wäre.
 
-## 12. Ausdrücklich außerhalb dieser Spezifikation
+## 12. Passkey-Krypto-Spezifikation (Zero-Knowledge)
+
+### 12.1 Ziel & Sicherheitsmodell
+
+**Zero-Knowledge:** Server/Sync-Endpunkte speichern ausschließlich verschlüsselte Chiffretexte,
+Nonces/Salts und unkritische Metadaten (z. B. `credential_id`, `rp_id`, Zeitstempel,
+Versionszähler). Weder private Schlüssel noch das Master-Passwort/Recovery-Secret verlassen
+unverschlüsselt das Endgerät.
+
+**Domain Separation:** Jeder abgeleitete Schlüssel und jede AEAD-Verschlüsselung bindet den
+Einsatzzweck (`info` bei HKDF sowie AAD bei AEAD) fest an den Kontext (`passkey-blob-v1`, `rp_id`,
+`credential_id`).
+
+**Kein unnötiger Klartext-Export:** Private Schlüssel werden im Speicher nur solange im Klartext
+gehalten, wie für die Signatur (Assertion) oder Registrierung (Attestation/Key-Generierung)
+zwingend nötig, und danach explizit genullt/verworfen (vgl. Abschnitt 11).
+
+### 12.2 Schlüsselhierarchie & KDF
+
+**12.2.1 Root-Schlüssel (Gerät/Benutzer).** Aus dem Master-Secret (Master-Passwort + User-Salt,
+oder optionalem Recovery-Key) wird ein Master Encryption Key (`MEK`, 256 Bit) abgeleitet:
+
+- Algorithmus: Argon2id (speicherhart, schützt gegen GPU/ASIC-Brute-Force).
+- Parameter-Richtwerte (konfigurierbar über Felder im Vault-Header):
+  - `memory_kib`: 65536 (64 MiB) bis 131072 (128 MiB), je nach Plattform, mit Timeout-Schutz
+  - `iterations`: 3
+  - `parallelism`: 4
+  - `salt`: 16–32 Bytes CSPRNG-Zufallswert pro Vault/Account
+  - `output_length`: 32 Bytes (256 Bit)
+
+**12.2.2 Zweistufige Envelope-Verschlüsselung (empfohlen).** Statt alle Passkeys direkt mit dem
+`MEK` zu verschlüsseln, nutzt jeder Passkey einen eigenen Per-Credential Data Encryption Key
+(`DEK`, 256 Bit):
+
+1. **DEK erzeugen:** Für jedes neue WebAuthn-Credential werden 32 Zufallsbytes (`DEK`) generiert.
+2. **KEK ableiten:** Aus `MEK` wird per HKDF-SHA256 ein Key Encryption Key (`KEK`) abgeleitet
+   (`IKM = MEK`, `salt = wrap_salt` [16 Bytes Zufall pro Credential-Wrap],
+   `info = "passkey-vault:v1:dek-wrap"`).
+3. **DEK verschlüsseln:** `DEK` wird mit `KEK` via XChaCha20-Poly1305 (192-Bit-Nonce, zufällig,
+   kein Nonce-Reuse-Risiko) verschlüsselt. AES-256-GCM ist als Fallback zulässig, aber dann
+   strikt einmaliger 96-Bit-Nonce pro Schlüssel (Zähler statt Zufall).
+4. **Passkey-Payload verschlüsseln:** Das Credential-Objekt (inkl. privatem Schlüssel) wird mit
+   dem `DEK` via XChaCha20-Poly1305 verschlüsselt.
+
+Vorteil: Bei Metadaten-Updates oder Re-Wrapping muss nicht zwingend der gesamte
+Credential-Inhalt neu ver-/entschlüsselt werden; einzelne Credentials lassen sich sauber
+rotieren oder widerrufen.
+
+### 12.3 Speicherformat (Vault & Credential-Blob)
+
+**12.3.1 Vault-Header (Sync-Metadaten auf Account-/Vault-Ebene):**
+
+```json
+{
+  "spec_version": 1,
+  "vault_id": "uuid-v4",
+  "kdf": {
+    "alg": "argon2id",
+    "memory_kib": 65536,
+    "iterations": 3,
+    "parallelism": 4,
+    "salt_b64": "<16-32 bytes base64url>"
+  },
+  "key_verifier": {
+    "alg": "xchacha20-poly1305",
+    "nonce_b64": "<24 bytes base64url>",
+    "ciphertext_b64": "<encrypted known constant 'PASSKEY_VAULT_V1_OK' + tag>"
+  }
+}
+```
+
+`key_verifier` ermöglicht sofortige Prüfung, ob das entsperrte `MEK` korrekt ist, ohne erst alle
+Credentials durchprobieren zu müssen.
+
+**12.3.2 Verschlüsseltes Passkey-Objekt (Sync-Einheit pro Credential):**
+
+```json
+{
+  "version": 1,
+  "credential_id_b64u": "<base64url WebAuthn credential id>",
+  "rp_id": "example.com",
+  "user_handle_b64u": "<base64url user.id>",
+  "user_name": "user@example.com",
+  "user_display_name": "Max Mustermann",
+  "alg": -7,
+  "created_at": "2026-12-14T20:00:00Z",
+  "updated_at": "2026-12-14T20:00:00Z",
+  "revoked": false,
+  "sync_meta": {
+    "revision": 1,
+    "device_id": "android-pixel-9-pro",
+    "deleted": false
+  },
+  "wrapped_dek": {
+    "alg": "xchacha20-poly1305",
+    "wrap_salt_b64": "<16 bytes base64url>",
+    "nonce_b64": "<24 bytes base64url>",
+    "ciphertext_b64": "<encrypted 32-byte DEK + auth tag>"
+  },
+  "encrypted_secret": {
+    "alg": "xchacha20-poly1305",
+    "nonce_b64": "<24 bytes base64url>",
+    "ciphertext_b64": "<encrypted SecretPayload JSON + auth tag>"
+  }
+}
+```
+
+**12.3.3 Entschlüsselter `SecretPayload`** (nur im RAM während der Operation):
+
+```json
+{
+  "private_key_pkcs8_b64": "<oder JWK/raw EC/EdDSA key material>",
+  "public_key_spki_b64": "<optional für schnelle Verifikation/Anzeige>",
+  "sign_count": 0,
+  "backup_eligible": true,
+  "backup_state": true
+}
+```
+
+**12.3.4 Associated Additional Data (AAD).** Beim Ver-/Entschlüsseln von `encrypted_secret` wird
+ein deterministischer AAD-Byte-String übergeben, damit kein Chiffretext zwischen `credential_id`
+oder `rp_id` untergeschoben werden kann:
+
+```
+AAD = UTF8("passkey-secret:v1|" + version + "|" + credential_id_b64u + "|" + rp_id)
+```
+
+### 12.4 Synchronisation, Konflikte & Recovery
+
+**12.4.1 Sync-Ablauf:**
+
+1. **Pull:** Client lädt geänderte/neue Encrypted-Passkey-Blobs ab `last_sync_cursor` (inkl.
+   Tombstones `deleted: true`).
+2. **Decrypt & Merge:** Client entsperrt `MEK` (aus Biometrie-/Session-Cache im RAM oder
+   Passwort-Eingabe) und entschlüsselt betroffene Blobs.
+3. **Push:** Neue/geänderte Credentials werden lokal verschlüsselt und als JSON-Blob hochgeladen.
+
+**12.4.2 Konfliktbehandlung & `sign_count`:**
+
+- Metadaten/Löschungen: Last-Write-Wins auf Basis von (`revision`, `updated_at`) mit Tombstone
+  (`deleted: true`), damit gelöschte Passkeys auf anderen Geräten nicht als „Zombie-Einträge"
+  wiederkehren.
+- `sign_count` (WebAuthn Signature Counter): Bei Sync-Konflikten zwischen Android und
+  Browser-Extension wird immer das Maximum (`max(local.sign_count, remote.sign_count)`)
+  übernommen und vor dem nächsten Signieren erhöht, um falsche Clone-Warnungen durch
+  synchronisierte Multi-Device-Nutzung zu vermeiden.
+
+**12.4.3 Recovery-Key & Schlüsselrotation:**
+
+- Recovery-Schlüssel: Zusätzlich zum Master-Passwort wird ein separater 256-Bit-Recovery-Key
+  generiert, der ebenfalls ein `MEK` (bzw. einen Recovery-`KEK`) ableitet und die `DEK`s
+  (bzw. `MEK`) abgesichert vorhält — konsistent mit dem in Abschnitt 12 offen gelassenen
+  Recovery-Kit-Konzept.
+- Passwortwechsel: Erzeugt neuen `salt` und `key_verifier` im Vault-Header und wrappt alle
+  `DEK`s neu (`wrapped_dek`), ohne zwingend alle `encrypted_secret`-Payloads neu zu generieren.
+
+### 12.5 Integration in Android & Browser-Extension
+
+**12.5.1 Android (`CredentialProviderService`/Credential Manager):**
+
+- Lokaler Cache: verschlüsselte Blobs lokal halten (Room/SQLite oder App-Storage); `MEK` nur
+  zeitlich begrenzt/gesperrt im Speicher halten, geschützt durch Android Keystore +
+  `BiometricPrompt` (`CryptoObject`/Auth-gebundener Schlüssel).
+- Signieren (`GetCredential`): `rp_id` und `clientDataHash` prüfen, passenden Passkey anhand
+  `rp_id`/`allowCredentials` auswählen, `SecretPayload` im RAM entschlüsseln,
+  WebAuthn-Signatur (ES256/EdDSA, konfigurierter COSE-Algorithmus) erzeugen, sensiblen Puffer
+  sofort überschreiben.
+- Registrieren (`CreateCredential`): neues Schlüsselpaar erzeugen, Attestation/Response
+  aufbauen, `DEK` erzeugen, `SecretPayload` verschlüsseln, lokal speichern, in Sync-Queue
+  einreihen.
+
+**12.5.2 Browser-Extension (WebAuthn-Interception):**
+
+- Rolle: lokaler Vault-Client mit identischem `spec_version: 1`-Format, Sync gegen dieselbe
+  Nextcloud-API wie Passwort-Items.
+- Strikte `rp_id`-Bindung: Vor jeder Signatur/Erstellung wird die aufrufende Origin exakt gegen
+  die WebAuthn-`rpId`-Regeln validiert, damit keine Signatur auf einer falschen Domain erfolgt.
+- Schlüssel-Isolation: Entschlüsselung nur im flüchtigen Arbeitsspeicher des Service
+  Workers/Background-Kontexts während der Signatur, niemals persistenter Klartext in
+  `chrome.storage`.
+
+### 12.6 Modulstruktur
+
+- `crypto/kdf.ts` / `crypto/kdf.kt` — Argon2id + HKDF-SHA256 (bestehend, erweitert um
+  `passkey-vault:v1:dek-wrap`-Info-String)
+- `crypto/aead.ts` / `crypto/aead.kt` — XChaCha20-Poly1305 (neu) + AES-256-GCM (bestehend) +
+  AAD-Builder
+- `crypto/vault_codec.ts` / `crypto/vault_codec.kt` — Serialisierung/Deserialisierung von
+  Vault-Header, `wrapped_dek`, `encrypted_secret`
+- `crypto/webauthn_signer.ts` / `crypto/webauthn_signer.kt` — Schlüsselgenerierung,
+  COSE-Key-Encoding, Signaturerstellung (`authData || clientDataHash`)
+- `sync/vault_sync.ts` / `sync/vault_sync.kt` — Delta-Sync, Tombstones, `sign_count`-Merge
+
+## 13. Ausdrücklich außerhalb dieser Spezifikation
 
 - **2FA/TOTP für den Login-Vorgang selbst** (nicht zu verwechseln mit TOTP-Secrets, die *als
   Tresor-Inhalt* nach Abschnitt 7 gespeichert werden) — eigene Dokumentation
   (`docs/security-and-2fa.md`, noch zu schreiben).
-- **Passkey-Provider-Krypto** (Android Credential Manager, WebAuthn in der Browser-Extension) —
-  nutzt eigene, von WebAuthn vorgegebene Schlüsseltypen (meist ES256/EdDSA), die nicht Teil
-  dieser Master-Key-Hierarchie sind. Eigene Dokumentation folgt mit Schritt 3/4 des Bauplans.
 - **Tresor-Freigabe zwischen mehreren Konten (Sharing)** — die Hierarchie in Abschnitt 3 ist
   dafür vorbereitet (VK kann an mehrere ASKs verpackt werden), die konkreten API-Abläufe dafür
   sind aber nicht Teil von v1.
+- **Konkrete Server-API-Endpunkte für Passkey-Sync** (Tabellen-Schema, REST-Routen) — werden bei
+  der Implementierung in `nextcloud-passvault-next/` nach demselben Muster wie
+  `AttachmentController` ergänzt, hier bewusst nicht vorab spezifiziert.
 - **Account-Wiederherstellung (Recovery Kit)** — grundsätzlich vorgesehen (ein zusätzlicher,
-  einmalig angezeigter `Recovery Key`, der ASK alternativ zu AWK verpackt), aber Details (Format
-  des Recovery-Codes, UX) werden erst beim Nextcloud-App-Grundgerüst (Schritt 2) ausgearbeitet,
-  nicht hier vorab spezifiziert, um keine Annahmen zu treffen, die später zur API nicht passen.
+  einmalig angezeigter `Recovery Key`, der ASK alternativ zu AWK verpackt, siehe auch 12.4.3),
+  aber Details (Format des Recovery-Codes, UX) werden erst bei der Implementierung
+  ausgearbeitet, nicht hier vorab spezifiziert, um keine Annahmen zu treffen, die später zur
+  API nicht passen.

@@ -13,8 +13,8 @@ android {
         applicationId = "de.letheapp.passvaultnext"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.2.3"
+        versionCode = 6
+        versionName = "0.3.0"
     }
 
     signingConfigs {
@@ -71,6 +71,8 @@ dependencies {
     implementation(libs.androidx.security.crypto)
     implementation(libs.androidx.autofill)
     implementation(libs.androidx.credentials)
+    implementation(libs.androidx.biometric)
+    implementation(libs.androidx.fragment.ktx)
 
     implementation(libs.retrofit.core)
     implementation(libs.retrofit.kotlinx.serialization)

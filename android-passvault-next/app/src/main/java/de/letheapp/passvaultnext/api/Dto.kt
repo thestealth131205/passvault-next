@@ -151,3 +151,55 @@ data class DeleteAttachmentResponse(val deleted: Boolean)
 
 @Serializable
 data class ApiErrorBody(val error: String, val message: String? = null)
+
+/** DTOs für nextcloud-passvault-next/lib/Controller/PasskeyController.php (docs/crypto-spec.md Abschnitt 12.3/12.4). */
+@Serializable
+data class PasskeyHeaderDto(
+    val kdfMemoryKib: Int,
+    val kdfIterations: Int,
+    val kdfParallelism: Int,
+    val kdfSaltB64: String,
+    val verifierNonceB64: String,
+    val verifierCiphertextB64: String,
+    val updatedAt: Long = 0,
+)
+
+@Serializable
+data class PutPasskeyHeaderRequest(
+    val kdfMemoryKib: Int,
+    val kdfIterations: Int,
+    val kdfParallelism: Int,
+    val kdfSaltB64: String,
+    val verifierNonceB64: String,
+    val verifierCiphertextB64: String,
+)
+
+@Serializable
+data class PasskeySyncDto(
+    val credentialId: String,
+    val rpId: String,
+    val blob: String,
+    val revision: Long,
+    val deviceId: String,
+    val deleted: Boolean = false,
+    val createdAt: Long = 0,
+    val updatedAt: Long = 0,
+)
+
+@Serializable
+data class PasskeyListResponse(val passkeys: List<PasskeySyncDto>, val cursor: Long)
+
+@Serializable
+data class CreatePasskeyRequest(
+    val credentialId: String,
+    val rpId: String,
+    val blob: String,
+    val revision: Long,
+    val deviceId: String,
+)
+
+@Serializable
+data class UpdatePasskeyRequest(val blob: String, val revision: Long, val deviceId: String)
+
+@Serializable
+data class DeletePasskeyResponse(val deleted: Boolean)

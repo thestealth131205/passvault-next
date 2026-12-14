@@ -1,13 +1,9 @@
 import { attachAutofillIcon, fillCredentials } from './autofillUi'
+import { sendToBackground } from './backgroundRelay'
 import { detectForms, type DetectedForm } from './formDetector'
 import { showSavePrompt } from './promptUi'
-import type {
-    BackgroundRequest,
-    BackgroundResponse,
-    ContentScriptRequest,
-    PendingSaveCredentials,
-    VaultItemSummary,
-} from '@/shared/messages'
+import { initWebauthnRelay } from './webauthnRelay'
+import type { ContentScriptRequest, PendingSaveCredentials, VaultItemSummary } from '@/shared/messages'
 
 let lastDetectedForms: DetectedForm[] = []
 
@@ -21,26 +17,6 @@ let lastDetectedForms: DetectedForm[] = []
  * Schlüsselmaterial oder dauerhaften Klartext — jede Entschlüsselung erfolgt im Hintergrund-
  * Service-Worker, das Content-Script bekommt nur das Ergebnis für die aktuelle Domain.
  */
-
-function sendToBackground<T>(request: BackgroundRequest): Promise<T> {
-    return new Promise((resolve, reject) => {
-        chrome.runtime.sendMessage(request, (response: BackgroundResponse<T> | undefined) => {
-            if (chrome.runtime.lastError) {
-                reject(new Error(chrome.runtime.lastError.message))
-                return
-            }
-            if (!response) {
-                reject(new Error('Keine Antwort vom Hintergrund-Service-Worker erhalten.'))
-                return
-            }
-            if (!response.ok) {
-                reject(new Error(response.message ?? response.error))
-                return
-            }
-            resolve(response.data)
-        })
-    })
-}
 
 async function loadMatchesForCurrentDomain(): Promise<VaultItemSummary[]> {
     try {
@@ -148,4 +124,5 @@ function observeDynamicForms(): void {
 wireFormDetection()
 wireSubmitCapture()
 observeDynamicForms()
+initWebauthnRelay()
 void showPendingSavePromptIfAny()

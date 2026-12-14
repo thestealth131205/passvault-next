@@ -28,6 +28,17 @@ export function bytesToUtf8(bytes: Uint8Array): string {
     return new TextDecoder().decode(bytes)
 }
 
+/** Abschnitt 12.3: base64url (RFC 4648 §5, kein Padding) — WebAuthn-Credential-IDs/-Handles. */
+export function bytesToBase64Url(bytes: Uint8Array): string {
+    return bytesToBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+export function base64UrlToBytes(base64Url: string): Uint8Array {
+    const padded = base64Url.replace(/-/g, '+').replace(/_/g, '/')
+    const padLength = (4 - (padded.length % 4)) % 4
+    return base64ToBytes(padded + '='.repeat(padLength))
+}
+
 export function concatBytes(...chunks: Uint8Array[]): Uint8Array {
     const length = chunks.reduce((sum, chunk) => sum + chunk.length, 0)
     const result = new Uint8Array(length)

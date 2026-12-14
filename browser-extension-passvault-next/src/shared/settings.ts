@@ -19,6 +19,13 @@ export interface ServerCredentials {
 export interface ExtensionSettings {
     credentials: ServerCredentials | null
     autoLockMinutes: number
+    /**
+     * Abschnitt 12.3.2/12.4: `device_id` zur Konfliktauflösung beim Passkey-Sync (`sync_meta.
+     * device_id`) — rein lokal erzeugte, nicht-geheime Kennung dieser Browser-Installation, einmalig
+     * generiert und dauerhaft in `chrome.storage.local` gehalten (kein Zusammenhang mit
+     * Schlüsselmaterial, daher unproblematisch hier neben den sonst unverschlüsselten Einstellungen).
+     */
+    deviceId: string
 }
 
 const STORAGE_KEY = 'passvault_next_settings'
@@ -26,20 +33,37 @@ export const DEFAULT_AUTO_LOCK_MINUTES = 5
 export const MIN_AUTO_LOCK_MINUTES = 1
 export const MAX_AUTO_LOCK_MINUTES = 60
 
+function generateDeviceId(): string {
+    return `browser-ext-${crypto.randomUUID()}`
+}
+
 const DEFAULT_SETTINGS: ExtensionSettings = {
     credentials: null,
     autoLockMinutes: DEFAULT_AUTO_LOCK_MINUTES,
+    deviceId: generateDeviceId(),
 }
 
 export async function loadSettings(): Promise<ExtensionSettings> {
     const stored = await chrome.storage.local.get(STORAGE_KEY)
     const value = stored[STORAGE_KEY] as ExtensionSettings | undefined
     if (!value) {
-        return { ...DEFAULT_SETTINGS }
+        const fresh = { ...DEFAULT_SETTINGS }
+        await saveSettings(fresh)
+        return fresh
+    }
+    if (!value.deviceId) {
+        const withDeviceId: ExtensionSettings = {
+            credentials: value.credentials ?? null,
+            autoLockMinutes: value.autoLockMinutes ?? DEFAULT_AUTO_LOCK_MINUTES,
+            deviceId: generateDeviceId(),
+        }
+        await saveSettings(withDeviceId)
+        return withDeviceId
     }
     return {
         credentials: value.credentials ?? null,
         autoLockMinutes: value.autoLockMinutes ?? DEFAULT_AUTO_LOCK_MINUTES,
+        deviceId: value.deviceId,
     }
 }
 

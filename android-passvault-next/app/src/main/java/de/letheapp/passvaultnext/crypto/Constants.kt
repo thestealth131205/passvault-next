@@ -49,4 +49,35 @@ object Constants {
 
     /** Abschnitt 7: Klartext-Schema-Version eines Dateianhangs. */
     const val ATTACHMENT_SCHEMA_VERSION = 1
+
+    /**
+     * Abschnitt 12.2.1: Argon2id-Parameter-Richtwerte für den Passkey-`MEK`. Eigenständige
+     * Konstanten (nicht identisch mit [KDF_M]/[KDF_T]/[KDF_P] wiederverwendet, obwohl die
+     * Zahlenwerte aktuell übereinstimmen) — die Spezifikation verlangt ausdrücklich getrennt
+     * konfigurierbare Parameter je Vault-Header, damit künftige Anpassungen (z. B. höhere
+     * `memory_kib` nur für Passkeys) nicht versehentlich den Haupttresor mit verändern.
+     */
+    const val PASSKEY_KDF_M = 65536
+    const val PASSKEY_KDF_T = 3
+    const val PASSKEY_KDF_P = 4
+
+    /** Abschnitt 12.2.1/12.3.1: Byte-Länge des Argon2id-Salts im Passkey-Vault-Header. */
+    const val PASSKEY_USER_SALT_LENGTH = 16
+
+    /** Abschnitt 12.2.2: Byte-Länge von `wrap_salt` (frisch pro Credential-Wrap). */
+    const val PASSKEY_WRAP_SALT_LENGTH = 16
+
+    /** Abschnitt 12.2.2: HKDF-Info-String für die KEK-Ableitung aus dem `MEK`. */
+    const val HKDF_INFO_PASSKEY_DEK_WRAP_V1 = "passkey-vault:v1:dek-wrap"
+
+    /** Abschnitt 12.3.1: bekannter Klartext-Konstante, mit der `key_verifier` gebildet wird. */
+    val PASSKEY_KEY_VERIFIER_PLAINTEXT: ByteArray = "PASSKEY_VAULT_V1_OK".toByteArray(Charsets.UTF_8)
+
+    /**
+     * Abschnitt 12.3.4: AAD für `encrypted_secret`. Bindet den Chiffretext unveränderlich an
+     * `version`, `credential_id_b64u` und `rp_id`, damit kein Secret-Blob zwischen Credentials
+     * oder Relying Parties untergeschoben werden kann.
+     */
+    fun aadPasskeySecret(version: Int, credentialIdB64u: String, rpId: String): ByteArray =
+        "passkey-secret:v1|$version|$credentialIdB64u|$rpId".toByteArray(Charsets.UTF_8)
 }

@@ -4,6 +4,8 @@ import { generatePassword, DEFAULT_PASSWORD_OPTIONS } from '@/crypto/passwordGen
 import { emptyItemPlaintext, type ItemPlaintext } from '@/crypto/constants'
 import { extractHostname, hostsMatch } from '@/shared/domain'
 import { loadSettings, onSettingsChanged, type ExtensionSettings } from '@/shared/settings'
+import { base64UrlToBytes } from '@/crypto/encoding'
+import { isValidRpIdForOrigin } from '@/shared/webauthnOrigin'
 import type {
     AttachmentMetaDto,
     BackgroundBroadcast,
@@ -33,7 +35,7 @@ const TICK_ALARM_NAME = 'passvault-next-tick'
 const TICK_PERIOD_MINUTES = 0.5
 
 const session = new Session()
-let settings: ExtensionSettings = { credentials: null, autoLockMinutes: 5 }
+let settings: ExtensionSettings = { credentials: null, autoLockMinutes: 5, deviceId: 'uninitialized' }
 let lastActivityAt = Date.now()
 
 /**
@@ -54,7 +56,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 async function initializeFromSettings(): Promise<void> {
     settings = await loadSettings()
     if (settings.credentials) {
-        await session.configure(settings.credentials)
+        await session.configure(settings.credentials, settings.deviceId)
     }
 }
 
@@ -97,11 +99,11 @@ void initializeFromSettings()
 onSettingsChanged((updated) => {
     settings = updated
     if (updated.credentials) {
-        void session.configure(updated.credentials)
+        void session.configure(updated.credentials, updated.deviceId)
     }
 })
 
-async function handleRequest(request: BackgroundRequest, tabId: number | null): Promise<unknown> {
+async function handleRequest(request: BackgroundRequest, tabId: number | null, origin: string | null): Promise<unknown> {
     switch (request.type) {
         case 'STASH_PENDING_SAVE':
             if (tabId !== null) {
@@ -224,6 +226,31 @@ async function handleRequest(request: BackgroundRequest, tabId: number | null): 
             return { itemId, created: true }
         }
 
+        case 'PASSKEY_LIST_FOR_RP':
+            if (!origin || !isValidRpIdForOrigin(origin, request.rpId)) {
+                throw new Error('rp_id passt nicht zur aufrufenden Origin.')
+            }
+            return session.listPasskeysForRp(request.rpId)
+
+        case 'PASSKEY_CREATE':
+            if (!origin) throw new Error('Unbekannte Origin — Registrierung verweigert.')
+            return session.createPasskey(
+                request.rpId,
+                request.userHandleB64u,
+                request.userName,
+                request.userDisplayName,
+                request.excludeCredentialIds,
+                origin,
+            )
+
+        case 'PASSKEY_SIGN':
+            if (!origin) throw new Error('Unbekannte Origin — Signatur verweigert.')
+            return session.signPasskeyAssertion(request.credentialIdB64u, base64UrlToBytes(request.clientDataHashB64u), origin)
+
+        case 'PASSKEY_DELETE':
+            await session.deletePasskey(request.credentialIdB64u)
+            return { deleted: true }
+
         default: {
             const exhaustiveCheck: never = request
             throw new Error(`Unbekannter Request-Typ: ${JSON.stringify(exhaustiveCheck)}`)
@@ -234,7 +261,7 @@ async function handleRequest(request: BackgroundRequest, tabId: number | null): 
 chrome.runtime.onMessage.addListener((request: BackgroundRequest, sender, sendResponse) => {
     touchActivity()
 
-    handleRequest(request, sender.tab?.id ?? null)
+    handleRequest(request, sender.tab?.id ?? null, sender.origin ?? null)
         .then((data) => {
             const response: BackgroundResponse = { ok: true, data }
             sendResponse(response)

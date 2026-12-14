@@ -1,14 +1,15 @@
 /**
  * HKDF-SHA256 über WebCrypto `SubtleCrypto.deriveBits` nach docs/crypto-spec.md Abschnitt 1/3.
+ * Allgemeine Form mit explizitem Extract-Salt — WebCrypto bildet HKDF-Extract-then-Expand in
+ * einem einzigen Aufruf ab.
  *
- * Für HKDF-Expand mit einem bereits vollentropischen 32-Byte-Eingabeschlüssel (MK) ohne
- * zusätzliches Salt verwendet die Spezifikation implizit HKDF mit leerem Extract-Salt — WebCrypto
- * bildet HKDF-Extract-then-Expand in einem Aufruf ab, daher wird hier ein leeres `salt` übergeben,
- * was dem in Abschnitt 3 beschriebenen `HKDF-Expand(MK, info, L)` entspricht (MK fungiert bereits
- * als PRK, da es selbst aus einer hochentropischen Argon2id-Ableitung stammt).
+ * Wird u. a. von Abschnitt 12.2.2 benötigt (`KEK = HKDF-SHA256(IKM=MEK, salt=wrap_salt,
+ * info="passkey-vault:v1:dek-wrap")`), wo — anders als bei `hkdfExpand()` unten — ein echtes,
+ * zufälliges Salt verwendet wird.
  */
-export async function hkdfExpand(
+export async function hkdfSha256(
     inputKeyMaterial: Uint8Array,
+    salt: Uint8Array,
     info: string,
     lengthBytes: number,
 ): Promise<Uint8Array> {
@@ -25,7 +26,7 @@ export async function hkdfExpand(
         {
             name: 'HKDF',
             hash: 'SHA-256',
-            salt: new Uint8Array(0),
+            salt: salt as BufferSource,
             info: infoBytes,
         },
         baseKey,
@@ -33,4 +34,19 @@ export async function hkdfExpand(
     )
 
     return new Uint8Array(bits)
+}
+
+/**
+ * Für HKDF-Expand mit einem bereits vollentropischen 32-Byte-Eingabeschlüssel (MK) ohne
+ * zusätzliches Salt verwendet die Spezifikation implizit HKDF mit leerem Extract-Salt, was dem in
+ * Abschnitt 3 beschriebenen `HKDF-Expand(MK, info, L)` entspricht (MK fungiert bereits als PRK, da
+ * es selbst aus einer hochentropischen Argon2id-Ableitung stammt). Dünner Wrapper um
+ * {@link hkdfSha256} mit leerem Salt.
+ */
+export async function hkdfExpand(
+    inputKeyMaterial: Uint8Array,
+    info: string,
+    lengthBytes: number,
+): Promise<Uint8Array> {
+    return hkdfSha256(inputKeyMaterial, new Uint8Array(0), info, lengthBytes)
 }

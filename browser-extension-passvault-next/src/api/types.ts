@@ -191,3 +191,75 @@ export interface ApiErrorBody {
     error: string
     message?: string
 }
+
+/**
+ * Passkey-Sync-Endpunkte nach Abschnitt 12.3/12.4 der Krypto-Spezifikation, implementiert in
+ * `nextcloud-passvault-next/lib/Controller/PasskeyController.php` nach demselben Muster wie
+ * `AttachmentController`. `blob` ist hier (anders als bei `ItemDto`/`AttachmentDto`) kein
+ * Base64-Envelope, sondern der vollständige, vom Client erzeugte JSON-String des verschlüsselten
+ * Passkey-Objekts (`EncryptedPasskeyCredential`, siehe `src/crypto/passkeyVaultCodec.ts`) — der
+ * Server behandelt ihn als opake Nutzlast.
+ */
+export interface PasskeyHeaderResponse {
+    kdfMemoryKib: number
+    kdfIterations: number
+    kdfParallelism: number
+    kdfSaltB64: string
+    verifierNonceB64: string
+    verifierCiphertextB64: string
+    updatedAt: number
+}
+
+export interface PutPasskeyHeaderRequest {
+    kdfMemoryKib: number
+    kdfIterations: number
+    kdfParallelism: number
+    kdfSaltB64: string
+    verifierNonceB64: string
+    verifierCiphertextB64: string
+}
+
+export interface PasskeySyncEntryDto {
+    credentialId: string
+    rpId: string
+    blob: string
+    revision: number
+    deviceId: string
+    deleted: boolean
+    createdAt: number
+    updatedAt: number
+}
+
+export interface PasskeySyncListResponse {
+    passkeys: PasskeySyncEntryDto[]
+    cursor: number
+}
+
+export interface CreatePasskeyRequest {
+    credentialId: string
+    rpId: string
+    blob: string
+    revision: number
+    deviceId: string
+}
+
+export interface CreatePasskeyResponse {
+    credentialId: string
+    createdAt: number
+}
+
+export interface UpdatePasskeyRequest {
+    blob: string
+    revision: number
+    deviceId: string
+}
+
+export interface UpdatePasskeyResponse {
+    credentialId: string
+    revision: number
+    updatedAt: number
+}
+
+export interface DeletePasskeyResponse {
+    deleted: boolean
+}

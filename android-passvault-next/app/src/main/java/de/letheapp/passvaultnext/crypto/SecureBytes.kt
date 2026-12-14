@@ -30,4 +30,11 @@ object SecureBytes {
             wipe(array)
         }
     }
+
+    /** Überschreibt `chars` in-place mit Nullen — Pendant zu [wipe] für Passwort-`CharArray`s. */
+    fun wipe(chars: CharArray?) {
+        if (chars != null) {
+            Arrays.fill(chars, '\u0000')
+        }
+    }
 }

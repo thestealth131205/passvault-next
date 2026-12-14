@@ -6,6 +6,7 @@ import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
+import retrofit2.http.Query
 
 /**
  * Retrofit-Interface der Nextcloud-PassVault-API, exakt nach
@@ -65,4 +66,28 @@ interface PassVaultApi {
 
     @DELETE("api/v1/attachments/{attachmentId}")
     suspend fun deleteAttachment(@Path("attachmentId") attachmentId: String): DeleteAttachmentResponse
+
+    /** Abschnitt 12.3.1 — wirft bei noch nicht initialisiertem Passkey-Zweig [ApiException] mit `code == "not_found"`. */
+    @GET("api/v1/passkeys/header")
+    suspend fun getPasskeyHeader(): PasskeyHeaderDto
+
+    /** Legt den Passkey-Vault-Header an oder rotiert ihn (Masterpasswort-Wechsel, Abschnitt 12.4.3). */
+    @PUT("api/v1/passkeys/header")
+    suspend fun putPasskeyHeader(@Body body: PutPasskeyHeaderRequest): PasskeyHeaderDto
+
+    /** Delta-Sync nach Abschnitt 12.4.1 — `since = 0` bedeutet vollständige Synchronisation. */
+    @GET("api/v1/passkeys")
+    suspend fun listPasskeys(@Query("since") since: Long): PasskeyListResponse
+
+    /** Wirft bei Kollision [ApiException] mit `code == "credential_already_exists"` (Status 409). */
+    @POST("api/v1/passkeys")
+    suspend fun createPasskey(@Body body: CreatePasskeyRequest): PasskeySyncDto
+
+    /** Wirft bei veralteter `revision` [ApiException] mit `code == "stale_revision"` (Status 409, Abschnitt 12.4.2). */
+    @PUT("api/v1/passkeys/{credentialId}")
+    suspend fun updatePasskey(@Path("credentialId") credentialId: String, @Body body: UpdatePasskeyRequest): PasskeySyncDto
+
+    /** Server-seitiger Soft-Tombstone (`deleted = true`), keine Hard-Delete. */
+    @DELETE("api/v1/passkeys/{credentialId}")
+    suspend fun deletePasskey(@Path("credentialId") credentialId: String): DeletePasskeyResponse
 }

@@ -21,6 +21,7 @@ import { wipe } from '@/crypto/memory'
 import { randomId } from '@/crypto/random'
 import type { ServerCredentials } from '@/shared/settings'
 import type { DownloadedAttachment, SessionStatus, SessionStatusPayload } from '@/shared/messages'
+import { PasskeySession, type CreatedPasskeyResult, type PasskeyAssertionResult, type PasskeyMetadataForRp } from './passkeySession'
 
 /**
  * Hält den gesamten PassVault-Sitzungszustand inklusive des nach Entsperren entschlüsselten
@@ -73,6 +74,7 @@ function freshSessionData(): SessionData {
 export class Session {
     private data: SessionData = freshSessionData()
     private api: PassVaultApiClient | null = null
+    private passkeys: PasskeySession | null = null
 
     get status(): SessionStatus {
         return this.data.status
@@ -94,8 +96,9 @@ export class Session {
     }
 
     /** Konfiguriert den API-Client neu und lädt KDF-Parameter des Kontos (Abschnitt 5, Schritt 1). */
-    async configure(credentials: ServerCredentials): Promise<void> {
+    async configure(credentials: ServerCredentials, deviceId: string): Promise<void> {
         this.api = new PassVaultApiClient(credentials)
+        this.passkeys = new PasskeySession(this.api, deviceId)
         this.data.userId = credentials.username
         this.data.status = 'loading'
 
@@ -138,6 +141,8 @@ export class Session {
         this.data.vaultKeys = new Map(Object.entries(built.vaultKeys))
         this.data.status = 'unlocked'
         this.data.errorMessage = null
+
+        await this.passkeysOrThrow().ensureInitializedAfterUnlock(password)
     }
 
     /** Login/Entsperren nach Abschnitt 5. */
@@ -168,6 +173,10 @@ export class Session {
         }
 
         await this.loadVaults()
+
+        // Passkey-MEK (Abschnitt 12.2.1) muss noch mit dem Klartext-Passwort abgeleitet werden,
+        // solange es hier im Call-Stack verfügbar ist — danach verlässt es den Speicher endgültig.
+        await this.passkeysOrThrow().ensureInitializedAfterUnlock(password)
     }
 
     /** Sperrt den Tresor wieder: löscht ASK/VK/entschlüsselte Items aus dem Speicher. */
@@ -182,6 +191,7 @@ export class Session {
         this.data.attachmentsByItem = new Map()
         this.data.activeVaultId = null
         this.data.status = 'locked'
+        this.passkeys?.lock()
     }
 
     /** Master-Passwort-Wechsel nach Abschnitt 6 — VK/Items bleiben unangetastet. */
@@ -216,6 +226,8 @@ export class Session {
 
         this.data.userSalt = result.newUserSalt
         this.data.kdfParams = result.newKdfParams
+
+        await this.passkeysOrThrow().rotateOnPasswordChange(newPassword)
     }
 
     async loadVaults(): Promise<void> {
@@ -450,6 +462,41 @@ export class Session {
         if (!vaultId) return
         const response = await api.listItems(vaultId)
         this.data.itemsByVault.set(vaultId, response.items)
+    }
+
+    /** Abschnitt 12: Passkey-Vault-Zugriff für `background/index.ts` — stets über die aktive Session, nie direkt instanziiert. */
+    get passkeysReady(): boolean {
+        return this.passkeys?.isReady ?? false
+    }
+
+    listPasskeysForRp(rpId: string): PasskeyMetadataForRp[] {
+        return this.passkeysOrThrow().listCredentialsForRp(rpId)
+    }
+
+    async createPasskey(
+        rpId: string,
+        userHandleB64u: string,
+        userName: string,
+        userDisplayName: string,
+        excludeCredentialIds: string[],
+        callerOrigin: string,
+    ): Promise<CreatedPasskeyResult> {
+        return this.passkeysOrThrow().createCredential(rpId, userHandleB64u, userName, userDisplayName, excludeCredentialIds, callerOrigin)
+    }
+
+    async signPasskeyAssertion(credentialIdB64u: string, clientDataHash: Uint8Array, callerOrigin: string): Promise<PasskeyAssertionResult> {
+        return this.passkeysOrThrow().sign(credentialIdB64u, clientDataHash, callerOrigin)
+    }
+
+    async deletePasskey(credentialIdB64u: string): Promise<void> {
+        await this.passkeysOrThrow().deleteCredential(credentialIdB64u)
+    }
+
+    private passkeysOrThrow(): PasskeySession {
+        if (!this.passkeys) {
+            throw new Error('Kein Server konfiguriert — Passkey-Tresor ist nicht verfügbar.')
+        }
+        return this.passkeys
     }
 
     private vaultKeyOrThrow(vaultId: string): Uint8Array {

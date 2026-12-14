@@ -59,6 +59,7 @@ fun VaultListScreen(
     onLock: () -> Unit,
     onOpenChangePassword: () -> Unit,
     onOpenImport: () -> Unit,
+    onOpenExport: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var vaultMenuExpanded by remember { mutableStateOf(false) }
@@ -107,6 +108,13 @@ fun VaultListScreen(
                             onClick = {
                                 overflowMenuExpanded = false
                                 onOpenImport()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Einträge exportieren") },
+                            onClick = {
+                                overflowMenuExpanded = false
+                                onOpenExport()
                             },
                         )
                         DropdownMenuItem(

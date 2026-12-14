@@ -4,6 +4,7 @@ import android.app.Application
 import de.letheapp.passvaultnext.api.ApiClient
 import de.letheapp.passvaultnext.api.PassVaultApi
 import de.letheapp.passvaultnext.data.CredentialsStore
+import de.letheapp.passvaultnext.data.PasskeyRepository
 import de.letheapp.passvaultnext.data.SessionManager
 import de.letheapp.passvaultnext.data.VaultRepository
 
@@ -26,6 +27,8 @@ class PassVaultApplication : Application() {
         private set
     var vaultRepository: VaultRepository? = null
         private set
+    var passkeyRepository: PasskeyRepository? = null
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -47,6 +50,7 @@ class PassVaultApplication : Application() {
         api = newApi
         sessionManager = newSession
         vaultRepository = VaultRepository(newApi, newSession)
+        passkeyRepository = PasskeyRepository(this, newApi)
     }
 
     /** Trennt die Verbindung vollständig — z. B. wenn der Nutzer in den Einstellungen den Server wechselt. */
@@ -55,6 +59,7 @@ class PassVaultApplication : Application() {
         api = null
         sessionManager = null
         vaultRepository = null
+        passkeyRepository = null
         credentialsStore.clear()
     }
 

@@ -7,14 +7,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.fragment.app.FragmentActivity
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import de.letheapp.passvaultnext.PassVaultApplication
+import de.letheapp.passvaultnext.data.BiometricUnlockManager
 import de.letheapp.passvaultnext.data.CredentialsStore
+import de.letheapp.passvaultnext.data.ExportFileWriter
 import de.letheapp.passvaultnext.data.SessionStatus
 import de.letheapp.passvaultnext.ui.screens.ChangePasswordScreen
 import de.letheapp.passvaultnext.ui.screens.ErrorScreen
+import de.letheapp.passvaultnext.ui.screens.ExportScreen
 import de.letheapp.passvaultnext.ui.screens.ImportScreen
 import de.letheapp.passvaultnext.ui.screens.ItemEditorScreen
 import de.letheapp.passvaultnext.ui.screens.RegisterScreen
@@ -29,6 +34,7 @@ private const val ROUTE_VAULT_LIST = "vault_list"
 private const val ROUTE_CHANGE_PASSWORD = "change_password"
 private const val ROUTE_ITEM_EDITOR = "item_editor/{itemId}"
 private const val ROUTE_IMPORT = "import"
+private const val ROUTE_EXPORT = "export"
 private const val NEW_ITEM_MARKER = "__new__"
 
 /**
@@ -112,15 +118,23 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                 }
                 return@composable
             }
-            UnlockScreen { password ->
-                try {
-                    session.unlock(password)
+            val activity = LocalContext.current as FragmentActivity
+            val biometricManager = remember { BiometricUnlockManager(activity) }
+            UnlockScreen(
+                activity = activity,
+                biometricManager = biometricManager,
+                onUnlock = { password ->
+                    try {
+                        session.unlock(password)
+                        Result.success(Unit)
+                    } catch (e: Exception) {
+                        Result.failure(e)
+                    }
+                },
+                onUnlocked = {
                     navController.navigate(ROUTE_VAULT_LIST) { popUpTo(ROUTE_UNLOCK) { inclusive = true } }
-                    Result.success(Unit)
-                } catch (e: Exception) {
-                    Result.failure(e)
-                }
-            }
+                },
+            )
         }
 
         composable(ROUTE_VAULT_LIST) {
@@ -149,6 +163,7 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                 },
                 onOpenChangePassword = { navController.navigate(ROUTE_CHANGE_PASSWORD) },
                 onOpenImport = { navController.navigate(ROUTE_IMPORT) },
+                onOpenExport = { navController.navigate(ROUTE_EXPORT) },
             )
         }
 
@@ -157,6 +172,16 @@ fun PassVaultNavHost(app: PassVaultApplication) {
             ImportScreen(
                 onImportItem = { item -> vaultRepository.createItem(item) },
                 onFinished = { navController.popBackStack() },
+                onCancel = { navController.popBackStack() },
+            )
+        }
+
+        composable(ROUTE_EXPORT) {
+            val vaultRepository = app.vaultRepository ?: return@composable
+            val context = LocalContext.current
+            ExportScreen(
+                onExport = { vaultRepository.exportAllItemsAsCsv() },
+                onWriteFile = { csv -> ExportFileWriter.writeExportCsv(context, csv) },
                 onCancel = { navController.popBackStack() },
             )
         }

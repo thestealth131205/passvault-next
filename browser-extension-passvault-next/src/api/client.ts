@@ -12,18 +12,26 @@ import type {
     CreateItemResponse,
     CreateVaultRequest,
     CreateVaultResponse,
+    CreatePasskeyRequest,
+    CreatePasskeyResponse,
     DeleteAttachmentResponse,
     DeleteItemResponse,
+    DeletePasskeyResponse,
     DeleteVaultResponse,
     ItemListResponse,
     LoginRequest,
     LoginResponse,
+    PasskeyHeaderResponse,
+    PasskeySyncListResponse,
+    PutPasskeyHeaderRequest,
     RegisterRequest,
     RegisterResponse,
     RotateKeyRequest,
     RotateKeyResponse,
     UpdateItemRequest,
     UpdateItemResponse,
+    UpdatePasskeyRequest,
+    UpdatePasskeyResponse,
     VaultListResponse,
 } from './types'
 
@@ -116,6 +124,31 @@ export class PassVaultApiClient {
 
     deleteAttachment(attachmentId: string): Promise<DeleteAttachmentResponse> {
         return this.request<DeleteAttachmentResponse>('DELETE', `/attachments/${encodeURIComponent(attachmentId)}`)
+    }
+
+    /** 404 `{error:"not_found"}` wirft eine `ApiException` mit `code === 'not_found'` — Aufrufer fängt das ab (Abschnitt 12.3.1, Erstanlage). */
+    getPasskeyHeader(): Promise<PasskeyHeaderResponse> {
+        return this.request<PasskeyHeaderResponse>('GET', '/passkeys/header')
+    }
+
+    putPasskeyHeader(body: PutPasskeyHeaderRequest): Promise<PasskeyHeaderResponse> {
+        return this.request<PasskeyHeaderResponse>('PUT', '/passkeys/header', body)
+    }
+
+    listPasskeys(since: number): Promise<PasskeySyncListResponse> {
+        return this.request<PasskeySyncListResponse>('GET', `/passkeys?since=${encodeURIComponent(String(since))}`)
+    }
+
+    createPasskey(body: CreatePasskeyRequest): Promise<CreatePasskeyResponse> {
+        return this.request<CreatePasskeyResponse>('POST', '/passkeys', body)
+    }
+
+    updatePasskey(credentialId: string, body: UpdatePasskeyRequest): Promise<UpdatePasskeyResponse> {
+        return this.request<UpdatePasskeyResponse>('PUT', `/passkeys/${encodeURIComponent(credentialId)}`, body)
+    }
+
+    deletePasskey(credentialId: string): Promise<DeletePasskeyResponse> {
+        return this.request<DeletePasskeyResponse>('DELETE', `/passkeys/${encodeURIComponent(credentialId)}`)
     }
 
     private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
