@@ -70,7 +70,6 @@ dependencies {
     implementation(libs.androidx.security.crypto)
     implementation(libs.androidx.autofill)
     implementation(libs.androidx.credentials)
-    implementation(libs.androidx.credentials.provider)
 
     implementation(libs.retrofit.core)
     implementation(libs.retrofit.kotlinx.serialization)
