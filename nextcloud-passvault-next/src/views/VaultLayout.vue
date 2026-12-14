@@ -1,26 +1,32 @@
 <template>
-    <div class="passvault-layout">
-        <aside class="passvault-sidebar">
-            <h3>Tresore</h3>
-            <ul class="passvault-sidebar__list">
-                <li
+    <NcContent app-name="passvault_next">
+        <NcAppNavigation aria-label="Tresore">
+            <template #list>
+                <NcAppNavigationItem
                     v-for="v in vaultStore.vaults"
                     :key="v.vaultId"
-                    :class="{ 'passvault-sidebar__item--active': v.vaultId === vaultStore.activeVaultId }"
-                    class="passvault-sidebar__item"
+                    :name="shortVaultLabel(v.vaultId)"
+                    icon="icon-category-security"
+                    :active="v.vaultId === vaultStore.activeVaultId"
                     @click="onSelectVault(v.vaultId)"
                 >
-                    {{ shortVaultLabel(v.vaultId) }}
-                    <span class="passvault-sidebar__count">{{ (vaultStore.itemsByVault[v.vaultId] ?? []).length }}</span>
-                </li>
-            </ul>
-            <NcButton variant="secondary" @click="onCreateVault">Neuer Tresor</NcButton>
-            <NcButton variant="tertiary" @click="changePasswordOpen = true">Master-Passwort ändern</NcButton>
-            <NcButton variant="tertiary" @click="onLock">Sperren</NcButton>
-            <p v-if="errorMessage" class="passvault-layout__error">{{ errorMessage }}</p>
-        </aside>
+                    <template #counter>
+                        {{ (vaultStore.itemsByVault[v.vaultId] ?? []).length }}
+                    </template>
+                </NcAppNavigationItem>
+            </template>
 
-        <main class="passvault-main">
+            <template #footer>
+                <ul class="passvault-nav-footer">
+                    <NcAppNavigationItem name="Neuer Tresor" icon="icon-add" @click="onCreateVault" />
+                    <NcAppNavigationItem name="Master-Passwort ändern" icon="icon-password" @click="changePasswordOpen = true" />
+                    <NcAppNavigationItem name="Sperren" icon="icon-close" @click="onLock" />
+                </ul>
+                <p v-if="errorMessage" class="passvault-layout__error">{{ errorMessage }}</p>
+            </template>
+        </NcAppNavigation>
+
+        <NcAppContent>
             <div class="passvault-main__header">
                 <h2>Einträge</h2>
                 <div class="passvault-main__header-actions">
@@ -33,7 +39,7 @@
                 </div>
             </div>
 
-            <p v-if="vaultStore.loading">Lade …</p>
+            <p v-if="vaultStore.loading" class="passvault-main__empty">Lade …</p>
             <p v-else-if="vaultStore.activeItems.length === 0" class="passvault-main__empty">
                 Dieser Tresor enthält noch keine Einträge.
             </p>
@@ -47,7 +53,7 @@
                     @delete="onDeleteItem(entry.itemId)"
                 />
             </div>
-        </main>
+        </NcAppContent>
 
         <ItemEditorDialog
             v-if="editorOpen"
@@ -61,12 +67,16 @@
         <ChangePasswordDialog v-if="changePasswordOpen" @close="changePasswordOpen = false" />
 
         <ImportDialog v-if="importOpen" @close="importOpen = false" />
-    </div>
+    </NcContent>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import NcAppContent from '@nextcloud/vue/components/NcAppContent'
+import NcAppNavigation from '@nextcloud/vue/components/NcAppNavigation'
+import NcAppNavigationItem from '@nextcloud/vue/components/NcAppNavigationItem'
 import NcButton from '@nextcloud/vue/components/NcButton'
+import NcContent from '@nextcloud/vue/components/NcContent'
 import ChangePasswordDialog from '../components/ChangePasswordDialog.vue'
 import ImportDialog from '../components/ImportDialog.vue'
 import ItemCard from '../components/ItemCard.vue'
@@ -166,60 +176,26 @@ async function onDeleteItem(itemId: string): Promise<void> {
 </script>
 
 <style scoped>
-.passvault-layout {
-    display: flex;
-    gap: 24px;
-}
-
-.passvault-sidebar {
-    width: 220px;
-    flex-shrink: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
-.passvault-sidebar__list {
+.passvault-nav-footer {
     list-style: none;
     margin: 0;
     padding: 0;
 }
 
-.passvault-sidebar__item {
-    display: flex;
-    justify-content: space-between;
-    padding: 8px 12px;
-    border-radius: var(--border-radius);
-    cursor: pointer;
-}
-
-.passvault-sidebar__item:hover {
-    background: var(--color-background-hover);
-}
-
-.passvault-sidebar__item--active {
-    background: var(--color-primary-element-light);
-}
-
-.passvault-sidebar__count {
-    color: var(--color-text-maxcontrast);
-}
-
 .passvault-layout__error {
+    padding: 8px 16px;
     color: var(--color-error);
-}
-
-.passvault-main {
-    flex: 1;
 }
 
 .passvault-main__header {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    padding: 16px 16px 0;
 }
 
 .passvault-main__empty {
+    padding: 0 16px;
     color: var(--color-text-maxcontrast);
 }
 
@@ -229,6 +205,7 @@ async function onDeleteItem(itemId: string): Promise<void> {
 }
 
 .passvault-item-list {
+    margin: 16px;
     border: 1px solid var(--color-border);
     border-radius: var(--border-radius);
 }

@@ -1,23 +1,27 @@
 <template>
-    <div class="passvault-app">
-        <div v-if="session.status === 'loading'" class="passvault-status">
-            Lade Konto-Informationen …
-        </div>
+    <VaultLayout v-if="session.status === 'unlocked'" />
 
-        <div v-else-if="session.status === 'error'" class="passvault-status passvault-status--error">
-            {{ session.errorMessage }}
-        </div>
+    <NcContent v-else app-name="passvault_next">
+        <NcAppContent>
+            <div v-if="session.status === 'loading'" class="passvault-status">
+                Lade Konto-Informationen …
+            </div>
 
-        <RegisterView v-else-if="session.status === 'needs-registration'" />
+            <div v-else-if="session.status === 'error'" class="passvault-status passvault-status--error">
+                {{ session.errorMessage }}
+            </div>
 
-        <UnlockView v-else-if="session.status === 'locked'" />
+            <RegisterView v-else-if="session.status === 'needs-registration'" />
 
-        <VaultLayout v-else-if="session.status === 'unlocked'" />
-    </div>
+            <UnlockView v-else-if="session.status === 'locked'" />
+        </NcAppContent>
+    </NcContent>
 </template>
 
 <script setup lang="ts">
 import { onMounted } from 'vue'
+import NcAppContent from '@nextcloud/vue/components/NcAppContent'
+import NcContent from '@nextcloud/vue/components/NcContent'
 import { useSessionStore } from './stores/session'
 import RegisterView from './views/RegisterView.vue'
 import UnlockView from './views/UnlockView.vue'
@@ -31,14 +35,10 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.passvault-app {
-    max-width: 960px;
-    margin: 0 auto;
-    padding: 20px;
-}
-
 .passvault-status {
-    padding: 40px;
+    max-width: 480px;
+    margin: 60px auto;
+    padding: 20px;
     text-align: center;
     color: var(--color-text-maxcontrast);
 }
