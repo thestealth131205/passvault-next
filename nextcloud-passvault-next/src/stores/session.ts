@@ -12,10 +12,10 @@ export type SessionStatus = 'loading' | 'needs-registration' | 'locked' | 'unloc
 interface SessionState {
     status: SessionStatus
     userId: string
-    userSalt: Uint8Array | null
+    userSalt: Uint8Array<ArrayBuffer> | null
     kdfParams: KdfParams | null
-    ask: Uint8Array | null
-    vaultKeys: Record<string, Uint8Array>
+    ask: Uint8Array<ArrayBuffer> | null
+    vaultKeys: Record<string, Uint8Array<ArrayBuffer>>
     errorMessage: string
 }
 
@@ -109,7 +109,7 @@ export const useSessionStore = defineStore('session', {
             this.status = 'locked'
         },
 
-        registerVaultKey(vaultId: string, vk: Uint8Array): void {
+        registerVaultKey(vaultId: string, vk: Uint8Array<ArrayBuffer>): void {
             this.vaultKeys[vaultId] = vk
         },
 

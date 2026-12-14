@@ -1,4 +1,4 @@
-import axios, { AxiosError } from '@nextcloud/axios'
+import axios, { isAxiosError } from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 import type { ApiErrorBody } from './types'
 
@@ -49,7 +49,7 @@ async function request<T>(method: 'get' | 'post' | 'put' | 'delete', path: strin
         })
         return response.data
     } catch (error) {
-        if (error instanceof AxiosError && error.response) {
+        if (isAxiosError(error) && error.response) {
             const body = error.response.data as ApiErrorBody
             throw new ApiError(error.response.status, body?.error ?? 'unknown_error', body?.message)
         }

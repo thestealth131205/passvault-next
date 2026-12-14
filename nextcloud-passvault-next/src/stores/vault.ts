@@ -146,7 +146,7 @@ export const useVaultStore = defineStore('vault', {
          * `rotateVaultKey()` für den gesamten Tresor durchgeführt und der Schreibvorgang danach
          * einmalig wiederholt.
          */
-        async writeWithRotationRetry(vaultId: string, write: (vk: Uint8Array) => Promise<void>): Promise<void> {
+        async writeWithRotationRetry(vaultId: string, write: (vk: Uint8Array<ArrayBuffer>) => Promise<void>): Promise<void> {
             const session = useSessionStore()
             const vk = this.requireVaultKey(session, vaultId)
 
@@ -198,7 +198,7 @@ export const useVaultStore = defineStore('vault', {
             return this.activeVaultId
         },
 
-        requireVaultKey(session: ReturnType<typeof useSessionStore>, vaultId: string): Uint8Array {
+        requireVaultKey(session: ReturnType<typeof useSessionStore>, vaultId: string): Uint8Array<ArrayBuffer> {
             const vk = session.vaultKeys[vaultId]
             if (!vk) {
                 throw new Error(`Kein Vault Key für Tresor ${vaultId} im Speicher — bitte erneut entsperren.`)

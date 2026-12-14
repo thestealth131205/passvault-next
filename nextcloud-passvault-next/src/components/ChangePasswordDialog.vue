@@ -15,8 +15,8 @@
                 <p v-if="errorMessage" class="passvault-change-password__error">{{ errorMessage }}</p>
 
                 <div class="passvault-change-password__actions">
-                    <NcButton type="secondary" :disabled="saving" @click="emit('close')">Abbrechen</NcButton>
-                    <NcButton type="primary" native-type="submit" :disabled="saving">
+                    <NcButton variant="secondary" :disabled="saving" @click="emit('close')">Abbrechen</NcButton>
+                    <NcButton variant="primary" type="submit" :disabled="saving">
                         {{ saving ? 'Ändere …' : 'Passwort ändern' }}
                     </NcButton>
                 </div>
@@ -27,9 +27,9 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import NcButton from '@nextcloud/vue/dist/Components/NcButton.js'
-import NcModal from '@nextcloud/vue/dist/Components/NcModal.js'
-import NcTextField from '@nextcloud/vue/dist/Components/NcTextField.js'
+import NcButton from '@nextcloud/vue/components/NcButton'
+import NcModal from '@nextcloud/vue/components/NcModal'
+import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { useSessionStore } from '../stores/session'
 
 const emit = defineEmits<{

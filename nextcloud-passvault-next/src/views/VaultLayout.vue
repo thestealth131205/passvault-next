@@ -14,16 +14,16 @@
                     <span class="passvault-sidebar__count">{{ (vaultStore.itemsByVault[v.vaultId] ?? []).length }}</span>
                 </li>
             </ul>
-            <NcButton type="secondary" @click="onCreateVault">Neuer Tresor</NcButton>
-            <NcButton type="tertiary" @click="changePasswordOpen = true">Master-Passwort ändern</NcButton>
-            <NcButton type="tertiary" @click="onLock">Sperren</NcButton>
+            <NcButton variant="secondary" @click="onCreateVault">Neuer Tresor</NcButton>
+            <NcButton variant="tertiary" @click="changePasswordOpen = true">Master-Passwort ändern</NcButton>
+            <NcButton variant="tertiary" @click="onLock">Sperren</NcButton>
             <p v-if="errorMessage" class="passvault-layout__error">{{ errorMessage }}</p>
         </aside>
 
         <main class="passvault-main">
             <div class="passvault-main__header">
                 <h2>Einträge</h2>
-                <NcButton type="primary" :disabled="!vaultStore.activeVaultId" @click="onNewItem">
+                <NcButton variant="primary" :disabled="!vaultStore.activeVaultId" @click="onNewItem">
                     Neuer Eintrag
                 </NcButton>
             </div>
@@ -58,7 +58,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import NcButton from '@nextcloud/vue/dist/Components/NcButton.js'
+import NcButton from '@nextcloud/vue/components/NcButton'
 import ChangePasswordDialog from '../components/ChangePasswordDialog.vue'
 import ItemCard from '../components/ItemCard.vue'
 import ItemEditorDialog from '../components/ItemEditorDialog.vue'

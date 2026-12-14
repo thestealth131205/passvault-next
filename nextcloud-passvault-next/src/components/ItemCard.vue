@@ -6,18 +6,18 @@
         </div>
 
         <div class="passvault-item-card__actions">
-            <NcButton type="tertiary" :title="copied ? 'Kopiert!' : 'Passwort kopieren'" @click="onCopyPassword">
+            <NcButton variant="tertiary" :title="copied ? 'Kopiert!' : 'Passwort kopieren'" @click="onCopyPassword">
                 {{ copied ? 'Kopiert' : 'Passwort kopieren' }}
             </NcButton>
-            <NcButton type="tertiary" @click="emit('edit')">Bearbeiten</NcButton>
-            <NcButton type="tertiary" @click="emit('delete')">Löschen</NcButton>
+            <NcButton variant="tertiary" @click="emit('edit')">Bearbeiten</NcButton>
+            <NcButton variant="tertiary" @click="emit('delete')">Löschen</NcButton>
         </div>
     </div>
 </template>
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import NcButton from '@nextcloud/vue/dist/Components/NcButton.js'
+import NcButton from '@nextcloud/vue/components/NcButton'
 import type { ItemPlaintext } from '../crypto/constants'
 
 const props = defineProps<{

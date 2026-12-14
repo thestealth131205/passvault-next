@@ -10,9 +10,9 @@ import { argon2id } from 'hash-wasm'
  */
 export async function deriveMasterKey(
     password: string,
-    userSalt: Uint8Array,
+    userSalt: Uint8Array<ArrayBuffer>,
     params: { m: number; t: number; p: number },
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
     const hash = await argon2id({
         password,
         salt: userSalt,
@@ -23,5 +23,5 @@ export async function deriveMasterKey(
         outputType: 'binary',
     })
 
-    return hash
+    return hash as Uint8Array<ArrayBuffer>
 }

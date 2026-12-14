@@ -14,7 +14,7 @@
                         label="Passwort"
                         :disabled="saving"
                     />
-                    <NcButton type="tertiary" :disabled="saving" @click="onGeneratePassword">
+                    <NcButton variant="tertiary" :disabled="saving" @click="onGeneratePassword">
                         Generieren
                     </NcButton>
                 </div>
@@ -29,11 +29,11 @@
                     <div v-for="(field, index) in form.customFields" :key="index" class="passvault-editor__custom-field">
                         <NcTextField v-model="field.label" label="Feldname" :disabled="saving" />
                         <NcTextField v-model="field.value" label="Wert" :disabled="saving" />
-                        <NcButton type="tertiary" :disabled="saving" @click="removeCustomField(index)">
+                        <NcButton variant="tertiary" :disabled="saving" @click="removeCustomField(index)">
                             Entfernen
                         </NcButton>
                     </div>
-                    <NcButton type="tertiary" :disabled="saving" @click="addCustomField">
+                    <NcButton variant="tertiary" :disabled="saving" @click="addCustomField">
                         Benutzerdefiniertes Feld hinzufügen
                     </NcButton>
                 </div>
@@ -41,8 +41,8 @@
                 <p v-if="errorMessage" class="passvault-editor__error">{{ errorMessage }}</p>
 
                 <div class="passvault-editor__actions">
-                    <NcButton type="secondary" :disabled="saving" @click="emit('close')">Abbrechen</NcButton>
-                    <NcButton type="primary" native-type="submit" :disabled="saving">
+                    <NcButton variant="secondary" :disabled="saving" @click="emit('close')">Abbrechen</NcButton>
+                    <NcButton variant="primary" type="submit" :disabled="saving">
                         {{ saving ? 'Speichere …' : 'Speichern' }}
                     </NcButton>
                 </div>
@@ -53,9 +53,9 @@
 
 <script setup lang="ts">
 import { reactive, ref, toRefs } from 'vue'
-import NcButton from '@nextcloud/vue/dist/Components/NcButton.js'
-import NcModal from '@nextcloud/vue/dist/Components/NcModal.js'
-import NcTextField from '@nextcloud/vue/dist/Components/NcTextField.js'
+import NcButton from '@nextcloud/vue/components/NcButton'
+import NcModal from '@nextcloud/vue/components/NcModal'
+import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { ITEM_SCHEMA_VERSION } from '../crypto/constants'
 import type { ItemPlaintext } from '../crypto/constants'
 import { generatePassword } from '../crypto/passwordGenerator'

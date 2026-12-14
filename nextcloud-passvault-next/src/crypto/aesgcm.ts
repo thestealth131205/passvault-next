@@ -18,7 +18,7 @@ import { randomBytes } from './random'
 
 export class EnvelopeError extends Error {}
 
-async function importAesKey(keyBytes: Uint8Array): Promise<CryptoKey> {
+async function importAesKey(keyBytes: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
     return crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt'])
 }
 
@@ -28,10 +28,10 @@ async function importAesKey(keyBytes: Uint8Array): Promise<CryptoKey> {
  * niemals eine Nonce wiederverwenden.
  */
 export async function encryptToEnvelope(
-    key: Uint8Array,
-    plaintext: Uint8Array,
+    key: Uint8Array<ArrayBuffer>,
+    plaintext: Uint8Array<ArrayBuffer>,
     aad: string,
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
     const nonce = randomBytes(NONCE_LENGTH)
     const cryptoKey = await importAesKey(key)
     const aadBytes = new TextEncoder().encode(aad)
@@ -54,10 +54,10 @@ export async function encryptToEnvelope(
  * die hier als `EnvelopeError` weitergereicht wird.
  */
 export async function decryptEnvelope(
-    key: Uint8Array,
-    envelope: Uint8Array,
+    key: Uint8Array<ArrayBuffer>,
+    envelope: Uint8Array<ArrayBuffer>,
     aad: string,
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
     if (envelope.length < ENVELOPE_OVERHEAD) {
         throw new EnvelopeError('Envelope ist kürzer als die Mindestlänge (Version+Nonce+Tag)')
     }

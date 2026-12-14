@@ -25,7 +25,7 @@
 
             <p v-if="errorMessage" class="passvault-auth__error">{{ errorMessage }}</p>
 
-            <NcButton type="primary" native-type="submit" :disabled="submitting">
+            <NcButton variant="primary" type="submit" :disabled="submitting">
                 {{ submitting ? 'Richte Tresor ein …' : 'Tresor anlegen' }}
             </NcButton>
         </form>
@@ -34,8 +34,8 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import NcButton from '@nextcloud/vue/dist/Components/NcButton.js'
-import NcTextField from '@nextcloud/vue/dist/Components/NcTextField.js'
+import NcButton from '@nextcloud/vue/components/NcButton'
+import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { useSessionStore } from '../stores/session'
 
 const session = useSessionStore()

@@ -29,9 +29,9 @@ export interface KdfParams {
  */
 export async function deriveLoginKeys(
     password: string,
-    userSalt: Uint8Array,
+    userSalt: Uint8Array<ArrayBuffer>,
     kdfParams: KdfParams,
-): Promise<{ mk: Uint8Array; ak: Uint8Array; awk: Uint8Array }> {
+): Promise<{ mk: Uint8Array<ArrayBuffer>; ak: Uint8Array<ArrayBuffer>; awk: Uint8Array<ArrayBuffer> }> {
     const mk = await deriveMasterKey(password, userSalt, kdfParams)
     const ak = await hkdfExpand(mk, HKDF_INFO_AUTH_KEY_V1, KEY_LENGTH)
     const awk = await hkdfExpand(mk, HKDF_INFO_WRAP_KEY_V1, KEY_LENGTH)
@@ -57,8 +57,8 @@ export async function buildRegistration(
         askBlob: string
         vault: { vaultId: string; vkBlob: string }
     }
-    ask: Uint8Array
-    vaultKeys: Record<string, Uint8Array>
+    ask: Uint8Array<ArrayBuffer>
+    vaultKeys: Record<string, Uint8Array<ArrayBuffer>>
 }> {
     const userSalt = randomBytes(USER_SALT_LENGTH)
     const { ak, awk } = await deriveLoginKeys(password, userSalt, KDF_VERSION_1)
@@ -90,14 +90,14 @@ export async function buildRegistration(
  */
 export async function unwrapAccountAndVaultKeys(
     userId: string,
-    awk: Uint8Array,
+    awk: Uint8Array<ArrayBuffer>,
     askBlobBase64: string,
     vaults: Array<{ vaultId: string; vkBlob: string }>,
-): Promise<{ ask: Uint8Array; vaultKeys: Record<string, Uint8Array> }> {
+): Promise<{ ask: Uint8Array<ArrayBuffer>; vaultKeys: Record<string, Uint8Array<ArrayBuffer>> }> {
     const askEnvelope = base64ToBytes(askBlobBase64)
     const ask = await decryptEnvelope(awk, askEnvelope, aadAccountKey(userId))
 
-    const vaultKeys: Record<string, Uint8Array> = {}
+    const vaultKeys: Record<string, Uint8Array<ArrayBuffer>> = {}
     for (const vault of vaults) {
         const vkEnvelope = base64ToBytes(vault.vkBlob)
         vaultKeys[vault.vaultId] = await decryptEnvelope(ask, vkEnvelope, aadVaultKey(vault.vaultId))
@@ -114,10 +114,10 @@ export async function unwrapAccountAndVaultKeys(
 export async function buildPasswordChange(
     userId: string,
     oldPassword: string,
-    oldUserSalt: Uint8Array,
+    oldUserSalt: Uint8Array<ArrayBuffer>,
     oldKdfParams: KdfParams,
     newPassword: string,
-    ask: Uint8Array,
+    ask: Uint8Array<ArrayBuffer>,
 ): Promise<{
     oldAk: string
     newUserSalt: string
@@ -144,9 +144,9 @@ export async function buildPasswordChange(
 
 /** Verschlüsselt einen neuen Tresor (Abschnitt 3/7) mit einem frischen VK, verpackt mit `ask`. */
 export async function buildNewVault(
-    ask: Uint8Array,
+    ask: Uint8Array<ArrayBuffer>,
     vaultId: string,
-): Promise<{ vkBlob: string; vk: Uint8Array }> {
+): Promise<{ vkBlob: string; vk: Uint8Array<ArrayBuffer> }> {
     const vk = randomBytes(KEY_LENGTH)
     const vkEnvelope = await encryptToEnvelope(ask, vk, aadVaultKey(vaultId))
     return { vkBlob: bytesToBase64(vkEnvelope), vk }
@@ -154,7 +154,7 @@ export async function buildNewVault(
 
 /** Verschlüsselt einen Tresor-Eintrag (Abschnitt 7) als JSON-Klartext mit `vk`. */
 export async function encryptItem(
-    vk: Uint8Array,
+    vk: Uint8Array<ArrayBuffer>,
     vaultId: string,
     itemId: string,
     item: ItemPlaintext,
@@ -166,7 +166,7 @@ export async function encryptItem(
 
 /** Entschlüsselt einen Tresor-Eintrag-Blob (Abschnitt 7) zurück zum JSON-Klartext-Objekt. */
 export async function decryptItem(
-    vk: Uint8Array,
+    vk: Uint8Array<ArrayBuffer>,
     vaultId: string,
     itemId: string,
     blobBase64: string,
@@ -182,11 +182,11 @@ export async function decryptItem(
  * Zustand zurück, den der Aufrufer unverändert an `VaultController::rotateKey()` sendet.
  */
 export async function rotateVaultKey(
-    ask: Uint8Array,
+    ask: Uint8Array<ArrayBuffer>,
     vaultId: string,
-    oldVk: Uint8Array,
+    oldVk: Uint8Array<ArrayBuffer>,
     items: Array<{ itemId: string; blob: string }>,
-): Promise<{ newVk: Uint8Array; newVkBlob: string; items: Array<{ itemId: string; blob: string }> }> {
+): Promise<{ newVk: Uint8Array<ArrayBuffer>; newVkBlob: string; items: Array<{ itemId: string; blob: string }> }> {
     const newVk = randomBytes(KEY_LENGTH)
     const newVkBlob = bytesToBase64(await encryptToEnvelope(ask, newVk, aadVaultKey(vaultId)))
 

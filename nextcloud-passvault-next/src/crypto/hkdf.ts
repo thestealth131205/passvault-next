@@ -8,10 +8,10 @@
  * fungiert bereits als PRK, da es selbst aus einer hochentropischen Argon2id-Ableitung stammt).
  */
 export async function hkdfExpand(
-    inputKeyMaterial: Uint8Array,
+    inputKeyMaterial: Uint8Array<ArrayBuffer>,
     info: string,
     lengthBytes: number,
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
     const baseKey = await crypto.subtle.importKey(
         'raw',
         inputKeyMaterial,
