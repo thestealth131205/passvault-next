@@ -1,0 +1,37 @@
+<?xml version="1.0"?>
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
+    <id>passvault_next</id>
+    <name>PassVault Next</name>
+    <summary>Zero-Knowledge-Passwort-Manager — Server-Fundament für Android- und Browser-Clients</summary>
+    <description><![CDATA[
+PassVault Next ist ein selbst gehosteter, Zero-Knowledge-Passwort-Manager. Diese Nextcloud-App ist
+das Server-Fundament: sie speichert ausschließlich Salt-Werte, KDF-Parameter, eine serverseitige
+Authentifizierungs-Prüfsumme und verschlüsselte Blobs (Account-Schlüssel, Tresor-Schlüssel,
+Tresor-Einträge). Das Master-Passwort, der Master Key und alle davon abgeleiteten
+Verschlüsselungs-Schlüssel verlassen niemals den Client (Android-App bzw. Browser-Erweiterung).
+
+Die vollständige kryptografische Spezifikation liegt im Repository unter docs/crypto-spec.md.
+    ]]></description>
+    <version>0.1.0</version>
+    <licence>MIT</licence>
+    <author mail="thestealth131205@googlemail.com">thestealth131205</author>
+    <namespace>PassvaultNext</namespace>
+    <category>security</category>
+    <category>tools</category>
+    <website>https://github.com/thestealth131205/passvault-next</website>
+    <bugs>https://github.com/thestealth131205/passvault-next/issues</bugs>
+    <repository type="git">https://github.com/thestealth131205/passvault-next.git</repository>
+    <dependencies>
+        <php min-version="8.1"/>
+        <lib>sodium</lib>
+        <lib>openssl</lib>
+        <lib>hash</lib>
+        <database min-version="8.0">mysql</database>
+        <database>pgsql</database>
+        <database>sqlite</database>
+        <nextcloud min-version="28" max-version="30"/>
+    </dependencies>
+    <background-jobs>
+    </background-jobs>
+</info>

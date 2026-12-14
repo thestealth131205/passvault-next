@@ -1,0 +1,21 @@
+{
+    "name": "thestealth131205/passvault-next",
+    "description": "PassVault Next — Zero-Knowledge-Passwort-Manager, Nextcloud-Server-App",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.1",
+        "ext-sodium": "*",
+        "ext-openssl": "*",
+        "ext-hash": "*"
+    },
+    "autoload": {
+        "psr-4": {
+            "OCA\\PassvaultNext\\": "lib/"
+        }
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "sort-packages": true
+    }
+}
