@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace OCA\PassvaultNext\Controller;
 
 use OCA\PassvaultNext\AppInfo\Application;
+use OCA\PassvaultNext\Db\Attachment;
+use OCA\PassvaultNext\Db\AttachmentMapper;
 use OCA\PassvaultNext\Db\Item;
 use OCA\PassvaultNext\Db\ItemMapper;
 use OCA\PassvaultNext\Db\Vault;
@@ -42,6 +44,7 @@ class VaultController extends Controller {
         private IDBConnection $db,
         private VaultMapper $vaultMapper,
         private ItemMapper $itemMapper,
+        private AttachmentMapper $attachmentMapper,
         private CryptoService $crypto,
         private ITimeFactory $timeFactory,
         private LoggerInterface $logger,
@@ -125,6 +128,7 @@ class VaultController extends Controller {
 
         $this->db->beginTransaction();
         try {
+            $this->attachmentMapper->deleteByVaultId($vaultId);
             $this->itemMapper->deleteByVaultId($vaultId);
             $this->vaultMapper->delete($vault);
             $this->db->commit();
@@ -144,24 +148,26 @@ class VaultController extends Controller {
      * wann er rotiert — der Server lehnt neue Schreibvorgänge erst *bei* Erreichen des Limits ab,
      * siehe ItemController).
      *
-     * Der Client entschlüsselt lokal alle Einträge mit dem alten VK, erzeugt einen neuen VK,
-     * verschlüsselt ASK-seitig den neuen VK-Blob sowie **alle** Einträge des Tresors neu und
-     * sendet hier den kompletten neuen Zustand. Der Server ersetzt vkBlob und alle Item-Blobs in
-     * einer einzigen Transaktion und setzt den Zähler zurück — damit entsteht nie ein
-     * Zwischenzustand, in dem ein Teil der Einträge noch mit dem alten, ein anderer Teil schon mit
-     * dem neuen VK verschlüsselt ist.
+     * Der Client entschlüsselt lokal alle Einträge und Anhänge mit dem alten VK, erzeugt einen
+     * neuen VK, verschlüsselt ASK-seitig den neuen VK-Blob sowie **alle** Einträge und Anhänge des
+     * Tresors neu und sendet hier den kompletten neuen Zustand. Der Server ersetzt vkBlob, alle
+     * Item-Blobs und alle Anhang-Blobs in einer einzigen Transaktion und setzt den Zähler zurück —
+     * damit entsteht nie ein Zwischenzustand, in dem ein Teil der Daten noch mit dem alten, ein
+     * anderer Teil schon mit dem neuen VK verschlüsselt ist.
      *
      * Erwarteter Request-Body:
      * {
      *   "newVkBlob": "<base64 Envelope, 32 Byte>",
-     *   "items": [ {"itemId": "<string>", "blob": "<base64 Envelope>"}, ... ]
+     *   "items": [ {"itemId": "<string>", "blob": "<base64 Envelope>"}, ... ],
+     *   "attachments": [ {"attachmentId": "<string>", "blob": "<base64 Envelope>"}, ... ]
      * }
      *
-     * `items` muss exakt die Menge der aktuell im Tresor vorhandenen `itemId`s enthalten (keine
-     * fehlenden, keine zusätzlichen) — sonst wird die Rotation abgelehnt, um stillschweigenden
-     * Datenverlust oder das Einschleusen fremder Items zu verhindern.
+     * `items`/`attachments` müssen jeweils exakt die Menge der aktuell im Tresor vorhandenen
+     * `itemId`s/`attachmentId`s enthalten (keine fehlenden, keine zusätzlichen) — sonst wird die
+     * Rotation abgelehnt, um stillschweigenden Datenverlust oder das Einschleusen fremder
+     * Einträge/Anhänge zu verhindern.
      */
-    public function rotateKey(string $vaultId, string $newVkBlob = '', array $items = []): JSONResponse {
+    public function rotateKey(string $vaultId, string $newVkBlob = '', array $items = [], array $attachments = []): JSONResponse {
         $userId = $this->requireUserId();
 
         $vault = $this->findOwnedVault($vaultId, $userId);
@@ -181,6 +187,16 @@ class VaultController extends Controller {
                 }
                 $newBlobsByItemId[$itemId] = $this->crypto->decodeVariableEnvelope($blob, "items[{$itemId}].blob");
             }
+
+            $newBlobsByAttachmentId = [];
+            foreach ($attachments as $entry) {
+                $attachmentId = (string)($entry['attachmentId'] ?? '');
+                $blob = (string)($entry['blob'] ?? '');
+                if ($attachmentId === '') {
+                    throw new ValidationException('attachments[].attachmentId fehlt');
+                }
+                $newBlobsByAttachmentId[$attachmentId] = $this->crypto->decodeVariableEnvelope($blob, "attachments[{$attachmentId}].blob");
+            }
         } catch (ValidationException $e) {
             return new JSONResponse(['error' => 'invalid_request', 'message' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
         }
@@ -192,6 +208,17 @@ class VaultController extends Controller {
             || array_diff(array_keys($newBlobsByItemId), $existingItemIds) !== []) {
             return new JSONResponse(
                 ['error' => 'item_set_mismatch', 'message' => 'items muss exakt die vorhandenen Einträge des Tresors enthalten'],
+                Http::STATUS_CONFLICT
+            );
+        }
+
+        $existingAttachments = $this->attachmentMapper->findByVaultId($vaultId);
+        $existingAttachmentIds = array_map(static fn (Attachment $a): string => $a->getAttachmentId(), $existingAttachments);
+
+        if (array_diff($existingAttachmentIds, array_keys($newBlobsByAttachmentId)) !== []
+            || array_diff(array_keys($newBlobsByAttachmentId), $existingAttachmentIds) !== []) {
+            return new JSONResponse(
+                ['error' => 'attachment_set_mismatch', 'message' => 'attachments muss exakt die vorhandenen Anhänge des Tresors enthalten'],
                 Http::STATUS_CONFLICT
             );
         }
@@ -210,6 +237,13 @@ class VaultController extends Controller {
                 $item->setEnvelopeVersion(CryptoService::ENVELOPE_VERSION);
                 $item->setUpdatedAt($now);
                 $this->itemMapper->update($item);
+            }
+
+            foreach ($existingAttachments as $attachment) {
+                $attachment->setBlob($newBlobsByAttachmentId[$attachment->getAttachmentId()]);
+                $attachment->setEnvelopeVersion(CryptoService::ENVELOPE_VERSION);
+                $attachment->setUpdatedAt($now);
+                $this->attachmentMapper->update($attachment);
             }
 
             $this->db->commit();

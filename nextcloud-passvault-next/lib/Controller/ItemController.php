@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OCA\PassvaultNext\Controller;
 
 use OCA\PassvaultNext\AppInfo\Application;
+use OCA\PassvaultNext\Db\AttachmentMapper;
 use OCA\PassvaultNext\Db\Item;
 use OCA\PassvaultNext\Db\ItemMapper;
 use OCA\PassvaultNext\Db\Vault;
@@ -44,6 +45,7 @@ class ItemController extends Controller {
         private IDBConnection $db,
         private VaultMapper $vaultMapper,
         private ItemMapper $itemMapper,
+        private AttachmentMapper $attachmentMapper,
         private CryptoService $crypto,
         private ITimeFactory $timeFactory,
         private LoggerInterface $logger,
@@ -203,6 +205,7 @@ class ItemController extends Controller {
             return new JSONResponse(['error' => 'not_found'], Http::STATUS_NOT_FOUND);
         }
 
+        $this->attachmentMapper->deleteByItemId($itemId);
         $this->itemMapper->delete($item);
 
         return new JSONResponse(['deleted' => true]);

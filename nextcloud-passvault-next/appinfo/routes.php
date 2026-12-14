@@ -30,5 +30,10 @@ return [
         ['name' => 'item#create', 'url' => '/api/v1/vaults/{vaultId}/items', 'verb' => 'POST'],
         ['name' => 'item#update', 'url' => '/api/v1/items/{itemId}', 'verb' => 'PUT'],
         ['name' => 'item#destroy', 'url' => '/api/v1/items/{itemId}', 'verb' => 'DELETE'],
+
+        ['name' => 'attachment#index', 'url' => '/api/v1/items/{itemId}/attachments', 'verb' => 'GET'],
+        ['name' => 'attachment#create', 'url' => '/api/v1/items/{itemId}/attachments', 'verb' => 'POST'],
+        ['name' => 'attachment#show', 'url' => '/api/v1/attachments/{attachmentId}', 'verb' => 'GET'],
+        ['name' => 'attachment#destroy', 'url' => '/api/v1/attachments/{attachmentId}', 'verb' => 'DELETE'],
     ],
 ];

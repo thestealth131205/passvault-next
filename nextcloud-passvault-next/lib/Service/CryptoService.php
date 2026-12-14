@@ -39,6 +39,13 @@ final class CryptoService {
      */
     public const VK_ENCRYPTION_LIMIT = 1_048_576; // 2^20
 
+    /**
+     * Serverseitige Obergrenze für die Envelope-Größe eines Dateianhangs (Abschnitt 7) — rein
+     * eine Betriebsgrenze (DB-/PHP-Request-Größe, kein Krypto-Limit): 25 MiB verschlüsselter
+     * Klartext zzgl. 29 Byte Envelope-Overhead.
+     */
+    public const ATTACHMENT_MAX_ENVELOPE_LENGTH = 25 * 1024 * 1024;
+
     public function randomBytes(int $length): string {
         return random_bytes($length);
     }
