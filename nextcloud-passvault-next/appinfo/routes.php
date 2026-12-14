@@ -14,6 +14,8 @@ declare(strict_types=1);
  */
 return [
     'routes' => [
+        ['name' => 'page#index', 'url' => '/', 'verb' => 'GET'],
+
         ['name' => 'auth#params', 'url' => '/api/v1/auth/params', 'verb' => 'GET'],
         ['name' => 'auth#register', 'url' => '/api/v1/auth/register', 'verb' => 'POST'],
         ['name' => 'auth#login', 'url' => '/api/v1/auth/login', 'verb' => 'POST'],

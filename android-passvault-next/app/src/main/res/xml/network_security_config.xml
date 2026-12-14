@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Krypto-Spezifikation Abschnitt 4/5 verlangt TLS für jede Übertragung von AK/verschlüsselten
+  Blobs. Klartext-HTTP wird daher global unterbunden, auch wenn Android das für Debug-Builds
+  sonst zulassen würde.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -1,0 +1,63 @@
+/**
+ * Zentrale Konstanten aus docs/crypto-spec.md (v1, kdfVersion = 1).
+ *
+ * Jeder Wert hier referenziert den Abschnitt der Spezifikation, aus dem er stammt — Abweichungen
+ * zwischen Nextcloud-Frontend, Android und Browser-Erweiterung sind laut Spezifikation ein Bug,
+ * daher keine lokalen Default-Überschreibungen außerhalb dieser Datei.
+ */
+
+/** Abschnitt 2: Argon2id-Parameter für kdfVersion = 1. */
+export const KDF_VERSION_1 = {
+    version: 1,
+    m: 65536,
+    t: 3,
+    p: 4,
+} as const
+
+/** Abschnitt 2: feste Byte-Längen. */
+export const USER_SALT_LENGTH = 16
+export const SERVER_SALT_LENGTH = 16
+export const KEY_LENGTH = 32 // AK, AWK, MK, ASK, VK
+export const NONCE_LENGTH = 12
+export const TAG_LENGTH = 16
+
+/** Abschnitt 7: Envelope-Version und -Aufbau (Version-Byte || Nonce || Ciphertext || Tag). */
+export const ENVELOPE_VERSION = 0x01
+export const ENVELOPE_OVERHEAD = 1 + NONCE_LENGTH + TAG_LENGTH
+
+/** Abschnitt 3: HKDF-Info-Strings — versioniert, niemals stillschweigend geändert. */
+export const HKDF_INFO_AUTH_KEY_V1 = 'passvault-next/auth-key/v1'
+export const HKDF_INFO_WRAP_KEY_V1 = 'passvault-next/wrap-key/v1'
+
+/** Abschnitt 7: AAD-Präfixe je Blob-Typ. */
+export function aadAccountKey(userId: string): string {
+    return `account-key|v1|${userId}`
+}
+
+export function aadVaultKey(vaultId: string): string {
+    return `vault-key|v1|${vaultId}`
+}
+
+export function aadItem(vaultId: string, itemId: string): string {
+    return `item|v1|${vaultId}|${itemId}`
+}
+
+/** Abschnitt 7: Klartext-Schema eines Tresor-Eintrags. */
+export const ITEM_SCHEMA_VERSION = 1
+
+export interface ItemCustomField {
+    label: string
+    value: string
+    sensitive: boolean
+}
+
+export interface ItemPlaintext {
+    schemaVersion: number
+    title: string
+    username: string
+    password: string
+    url: string
+    notes: string
+    totpSecret: string
+    customFields: ItemCustomField[]
+}

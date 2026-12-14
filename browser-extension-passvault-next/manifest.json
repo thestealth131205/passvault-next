@@ -1,0 +1,30 @@
+{
+    "manifest_version": 3,
+    "name": "PassVault Next",
+    "description": "Zero-Knowledge-Passwortmanager-Erweiterung für PassVault Next: Formular-Erkennung, Speichern-Prompt, Autofill, Passkey-Unterstützung (vorbereitet).",
+    "version": "0.1.0",
+    "default_locale": "de",
+    "minimum_chrome_version": "110",
+    "action": {
+        "default_popup": "src/popup/index.html",
+        "default_title": "PassVault Next"
+    },
+    "options_page": "src/options/index.html",
+    "background": {
+        "service_worker": "src/background/index.ts",
+        "type": "module"
+    },
+    "content_scripts": [
+        {
+            "matches": ["http://*/*", "https://*/*"],
+            "js": ["src/content/index.ts"],
+            "run_at": "document_idle",
+            "all_frames": true
+        }
+    ],
+    "permissions": ["storage", "alarms", "scripting", "activeTab"],
+    "host_permissions": ["http://*/*", "https://*/*"],
+    "content_security_policy": {
+        "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+    }
+}

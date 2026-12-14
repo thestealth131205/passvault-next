@@ -1,0 +1,240 @@
+import { Session } from './session'
+import { ApiException } from '@/api/errors'
+import { generatePassword, DEFAULT_PASSWORD_OPTIONS } from '@/crypto/passwordGenerator'
+import { emptyItemPlaintext, type ItemPlaintext } from '@/crypto/constants'
+import { extractHostname, hostsMatch } from '@/shared/domain'
+import { loadSettings, onSettingsChanged, type ExtensionSettings } from '@/shared/settings'
+import type {
+    BackgroundBroadcast,
+    BackgroundRequest,
+    BackgroundResponse,
+    PendingSaveCredentials,
+    VaultItemSummary,
+} from '@/shared/messages'
+
+/**
+ * MV3-Hintergrund-Service-Worker: hält die einzige {@link Session}-Instanz des Browsers (kein
+ * Master-Passwort/MK dauerhaft, siehe `session.ts`), orchestriert alle API-Aufrufe/Krypto-
+ * Operationen und beantwortet `chrome.runtime`-Nachrichten von Popup, Optionsseite und
+ * Content-Scripts.
+ *
+ * Auto-Lock (docs/crypto-spec.md Abschnitt 11): über `chrome.alarms`, NICHT über `setTimeout` —
+ * ein MV3-Service-Worker wird von Chrome bei Inaktivität beendet, wodurch `setTimeout`-Timer
+ * verloren gingen; `chrome.alarms` überlebt das (der Alarm feuert beim nächsten Aufwachen des
+ * Workers auch dann, wenn der Worker zwischenzeitlich beendet wurde). Ein wiederkehrender
+ * "Tick"-Alarm alle 30 Sekunden prüft, ob seit der letzten Nutzeraktivität das konfigurierte
+ * Auto-Lock-Timeout überschritten wurde, und sperrt in diesem Fall sofort den kompletten
+ * In-Memory-Schlüsselzustand (nicht nur eine UI-Markierung als "gesperrt").
+ */
+
+const TICK_ALARM_NAME = 'passvault-next-tick'
+const TICK_PERIOD_MINUTES = 0.5
+
+const session = new Session()
+let settings: ExtensionSettings = { credentials: null, autoLockMinutes: 5 }
+let lastActivityAt = Date.now()
+
+/**
+ * Formular-Übermittlungen navigieren die Seite typischerweise weg, bevor ein Nutzer den
+ * "Passwort speichern?"-Prompt sehen könnte (der Content-Script-Kontext der alten Seite wird
+ * dabei zerstört) — daher stashed das Content-Script die erfassten Zugangsdaten hier, keyed nach
+ * Tab-ID, und das Content-Script der *nächsten* geladenen Seite im selben Tab fragt beim
+ * Hochfahren einmalig danach (siehe `src/content/index.ts`). TTL verhindert, dass ein sehr alter,
+ * nie abgeholter Eintrag unbegrenzt im Speicher verbleibt.
+ */
+const PENDING_SAVE_TTL_MS = 2 * 60_000
+const pendingSavesByTab = new Map<number, { pending: PendingSaveCredentials; storedAt: number }>()
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+    pendingSavesByTab.delete(tabId)
+})
+
+async function initializeFromSettings(): Promise<void> {
+    settings = await loadSettings()
+    if (settings.credentials) {
+        await session.configure(settings.credentials)
+    }
+}
+
+function touchActivity(): void {
+    lastActivityAt = Date.now()
+}
+
+function broadcast(message: BackgroundBroadcast): void {
+    chrome.runtime.sendMessage(message).catch(() => {
+        // Kein Listener (z. B. Popup gerade geschlossen) — unkritisch, Broadcasts sind best-effort.
+    })
+}
+
+chrome.alarms.create(TICK_ALARM_NAME, { periodInMinutes: TICK_PERIOD_MINUTES })
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name !== TICK_ALARM_NAME) return
+    if (!session.isUnlocked) return
+
+    const idleMs = Date.now() - lastActivityAt
+    const timeoutMs = settings.autoLockMinutes * 60_000
+    if (idleMs >= timeoutMs) {
+        session.lock()
+        broadcast({ type: 'SESSION_STATUS_CHANGED', status: session.statusPayload(settings.autoLockMinutes) })
+    }
+})
+
+chrome.runtime.onStartup.addListener(() => {
+    void initializeFromSettings()
+})
+
+chrome.runtime.onInstalled.addListener(() => {
+    void initializeFromSettings()
+})
+
+// Service Worker kann auch ohne onInstalled/onStartup-Ereignis neu hochfahren (z. B. nach
+// Terminierung durch Chrome) — daher zusätzlich direkt beim Laden des Moduls initialisieren.
+void initializeFromSettings()
+
+onSettingsChanged((updated) => {
+    settings = updated
+    if (updated.credentials) {
+        void session.configure(updated.credentials)
+    }
+})
+
+async function handleRequest(request: BackgroundRequest, tabId: number | null): Promise<unknown> {
+    switch (request.type) {
+        case 'STASH_PENDING_SAVE':
+            if (tabId !== null) {
+                pendingSavesByTab.set(tabId, { pending: request.pending, storedAt: Date.now() })
+            }
+            return { stashed: tabId !== null }
+
+        case 'TAKE_PENDING_SAVE': {
+            if (tabId === null) return { pending: null }
+            const entry = pendingSavesByTab.get(tabId)
+            pendingSavesByTab.delete(tabId)
+            if (!entry || Date.now() - entry.storedAt > PENDING_SAVE_TTL_MS) {
+                return { pending: null }
+            }
+            return { pending: entry.pending }
+        }
+
+        case 'GET_SESSION_STATUS':
+            return session.statusPayload(settings.autoLockMinutes)
+
+        case 'REGISTER':
+            await session.register(request.password)
+            return session.statusPayload(settings.autoLockMinutes)
+
+        case 'UNLOCK':
+            await session.unlock(request.password)
+            return session.statusPayload(settings.autoLockMinutes)
+
+        case 'LOCK':
+            session.lock()
+            return session.statusPayload(settings.autoLockMinutes)
+
+        case 'CHANGE_PASSWORD':
+            await session.changePassword(request.oldPassword, request.newPassword)
+            return { changed: true }
+
+        case 'LIST_VAULTS':
+            await session.loadVaults()
+            return session.statusPayload(settings.autoLockMinutes)
+
+        case 'SELECT_VAULT':
+            await session.selectVault(request.vaultId)
+            return session.statusPayload(settings.autoLockMinutes)
+
+        case 'CREATE_VAULT':
+            return { vaultId: await session.createVault() }
+
+        case 'DELETE_VAULT':
+            await session.deleteVault(request.vaultId)
+            return session.statusPayload(settings.autoLockMinutes)
+
+        case 'LIST_ACTIVE_VAULT_ITEMS':
+            return session.listActiveVaultItems() satisfies VaultItemSummary[]
+
+        case 'FIND_ITEMS_FOR_DOMAIN': {
+            const all = session.listAllDecryptedItems()
+            return all.filter((entry) => {
+                const itemHost = extractHostname(entry.item.url)
+                return itemHost !== null && hostsMatch(itemHost, request.hostname)
+            }) satisfies VaultItemSummary[]
+        }
+
+        case 'CREATE_ITEM':
+            return { itemId: await session.createItem(request.item) }
+
+        case 'UPDATE_ITEM':
+            await session.updateItem(request.itemId, request.item)
+            return { updated: true }
+
+        case 'DELETE_ITEM':
+            await session.deleteItem(request.itemId)
+            return { deleted: true }
+
+        case 'GENERATE_PASSWORD':
+            return { password: generatePassword(DEFAULT_PASSWORD_OPTIONS) }
+
+        case 'RECORD_SUBMITTED_CREDENTIALS': {
+            // Vom Content-Script nach einem bestätigten "Passwort speichern?"-Prompt gesendet
+            // (siehe src/content/promptUi.ts). Legt einen neuen Eintrag an oder aktualisiert einen
+            // bestehenden, dessen Domain bereits zu einem gespeicherten Item passt.
+            const existing = session
+                .listAllDecryptedItems()
+                .find((entry) => {
+                    const itemHost = extractHostname(entry.item.url)
+                    return (
+                        itemHost !== null
+                        && hostsMatch(itemHost, request.hostname)
+                        && entry.item.username === request.username
+                    )
+                })
+
+            if (existing) {
+                const updated: ItemPlaintext = { ...existing.item, password: request.password }
+                await session.updateItem(existing.itemId, updated)
+                return { itemId: existing.itemId, created: false }
+            }
+
+            const plaintext: ItemPlaintext = {
+                ...emptyItemPlaintext(),
+                title: request.hostname,
+                username: request.username,
+                password: request.password,
+                url: request.hostname,
+            }
+            const itemId = await session.createItem(plaintext)
+            return { itemId, created: true }
+        }
+
+        default: {
+            const exhaustiveCheck: never = request
+            throw new Error(`Unbekannter Request-Typ: ${JSON.stringify(exhaustiveCheck)}`)
+        }
+    }
+}
+
+chrome.runtime.onMessage.addListener((request: BackgroundRequest, sender, sendResponse) => {
+    touchActivity()
+
+    handleRequest(request, sender.tab?.id ?? null)
+        .then((data) => {
+            const response: BackgroundResponse = { ok: true, data }
+            sendResponse(response)
+        })
+        .catch((error: unknown) => {
+            const response: BackgroundResponse = {
+                ok: false,
+                error: error instanceof ApiException
+                    ? error.code
+                    : error instanceof Error
+                        ? 'client_error'
+                        : 'unknown_error',
+                message: error instanceof Error ? error.message : String(error),
+            }
+            sendResponse(response)
+        })
+
+    return true // signalisiert: sendResponse wird asynchron aufgerufen
+})

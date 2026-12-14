@@ -1,0 +1,164 @@
+package de.letheapp.passvaultnext.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import de.letheapp.passvaultnext.PassVaultApplication
+import de.letheapp.passvaultnext.data.CredentialsStore
+import de.letheapp.passvaultnext.data.SessionStatus
+import de.letheapp.passvaultnext.ui.screens.ChangePasswordScreen
+import de.letheapp.passvaultnext.ui.screens.ItemEditorScreen
+import de.letheapp.passvaultnext.ui.screens.RegisterScreen
+import de.letheapp.passvaultnext.ui.screens.ServerSetupScreen
+import de.letheapp.passvaultnext.ui.screens.UnlockScreen
+import de.letheapp.passvaultnext.ui.screens.VaultListScreen
+
+private const val ROUTE_SERVER_SETUP = "server_setup"
+private const val ROUTE_REGISTER = "register"
+private const val ROUTE_UNLOCK = "unlock"
+private const val ROUTE_VAULT_LIST = "vault_list"
+private const val ROUTE_CHANGE_PASSWORD = "change_password"
+private const val ROUTE_ITEM_EDITOR = "item_editor/{itemId}"
+private const val NEW_ITEM_MARKER = "__new__"
+
+/**
+ * Zentraler Navigationsgraph. Der Einstiegspunkt hängt davon ab, ob bereits Nextcloud-Zugangsdaten
+ * hinterlegt sind ([PassVaultApplication.sessionManager] ist dann nicht-null) und, falls ja, vom
+ * [SessionStatus] (needs-registration/locked/unlocked, Abschnitt 4/5).
+ */
+@Composable
+fun PassVaultNavHost(app: PassVaultApplication) {
+    val navController = rememberNavController()
+    var connected by remember { mutableStateOf(app.sessionManager != null) }
+
+    NavHost(navController = navController, startDestination = if (connected) ROUTE_UNLOCK else ROUTE_SERVER_SETUP) {
+        composable(ROUTE_SERVER_SETUP) {
+            ServerSetupScreen { serverUrl, username, appPassword ->
+                try {
+                    app.connect(serverUrl, username, appPassword)
+                    app.sessionManager!!.init(username)
+                    when (app.sessionManager!!.state.value.status) {
+                        SessionStatus.NEEDS_REGISTRATION -> {
+                            app.credentialsStore.save(CredentialsStore.ServerCredentials(serverUrl, username, appPassword))
+                            connected = true
+                            navController.navigate(ROUTE_REGISTER) { popUpTo(ROUTE_SERVER_SETUP) { inclusive = true } }
+                        }
+                        SessionStatus.LOCKED -> {
+                            app.credentialsStore.save(CredentialsStore.ServerCredentials(serverUrl, username, appPassword))
+                            connected = true
+                            navController.navigate(ROUTE_UNLOCK) { popUpTo(ROUTE_SERVER_SETUP) { inclusive = true } }
+                        }
+                        else -> {
+                            val message = app.sessionManager!!.state.value.errorMessage
+                            app.disconnect()
+                            return@ServerSetupScreen Result.failure(IllegalStateException(message.ifBlank { "Verbindung fehlgeschlagen." }))
+                        }
+                    }
+                    Result.success(Unit)
+                } catch (e: Exception) {
+                    app.disconnect()
+                    Result.failure(e)
+                }
+            }
+        }
+
+        composable(ROUTE_REGISTER) {
+            RegisterScreen { password ->
+                try {
+                    app.sessionManager!!.registerAccount(password)
+                    navController.navigate(ROUTE_VAULT_LIST) { popUpTo(ROUTE_REGISTER) { inclusive = true } }
+                    Result.success(Unit)
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+            }
+        }
+
+        composable(ROUTE_UNLOCK) {
+            val session = app.sessionManager
+            if (session == null) {
+                LaunchedEffect(Unit) { navController.navigate(ROUTE_SERVER_SETUP) { popUpTo(0) } }
+                return@composable
+            }
+            UnlockScreen { password ->
+                try {
+                    session.unlock(password)
+                    navController.navigate(ROUTE_VAULT_LIST) { popUpTo(ROUTE_UNLOCK) { inclusive = true } }
+                    Result.success(Unit)
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+            }
+        }
+
+        composable(ROUTE_VAULT_LIST) {
+            val session = app.sessionManager
+            val vaultRepository = app.vaultRepository
+            if (session == null || vaultRepository == null) {
+                LaunchedEffect(Unit) { navController.navigate(ROUTE_SERVER_SETUP) { popUpTo(0) } }
+                return@composable
+            }
+
+            val vaultState by vaultRepository.state.collectAsState()
+            LaunchedEffect(Unit) { vaultRepository.loadVaults() }
+
+            VaultListScreen(
+                vaults = vaultState.vaults,
+                activeVaultId = vaultState.activeVaultId,
+                items = vaultState.activeItems,
+                loading = vaultState.loading,
+                onSelectVault = { vaultId -> vaultRepository.selectVault(vaultId) },
+                onCreateVault = { vaultRepository.createVault() },
+                onOpenItem = { itemId -> navController.navigate("item_editor/${itemId ?: NEW_ITEM_MARKER}") },
+                onDeleteItem = { itemId -> vaultRepository.deleteItem(itemId) },
+                onLock = {
+                    session.lock()
+                    navController.navigate(ROUTE_UNLOCK) { popUpTo(ROUTE_VAULT_LIST) { inclusive = true } }
+                },
+                onOpenChangePassword = { navController.navigate(ROUTE_CHANGE_PASSWORD) },
+            )
+        }
+
+        composable(ROUTE_CHANGE_PASSWORD) {
+            val session = app.sessionManager ?: return@composable
+            ChangePasswordScreen(
+                onChangePassword = { old, new ->
+                    try {
+                        session.changePassword(old, new)
+                        Result.success(Unit)
+                    } catch (e: Exception) {
+                        Result.failure(e)
+                    }
+                },
+                onCancel = { navController.popBackStack() },
+            )
+        }
+
+        composable(ROUTE_ITEM_EDITOR) { backStackEntry ->
+            val itemId = backStackEntry.arguments?.getString("itemId")
+            val vaultRepository = app.vaultRepository ?: return@composable
+            val vaultState by vaultRepository.state.collectAsState()
+            val existingItem = if (itemId == null || itemId == NEW_ITEM_MARKER) null else vaultState.decryptedItems[itemId]
+
+            ItemEditorScreen(
+                existingItem = existingItem,
+                onSave = { item ->
+                    if (existingItem == null || itemId == null || itemId == NEW_ITEM_MARKER) {
+                        vaultRepository.createItem(item)
+                    } else {
+                        vaultRepository.updateItem(itemId, item)
+                    }
+                    navController.popBackStack()
+                },
+                onCancel = { navController.popBackStack() },
+            )
+        }
+    }
+}

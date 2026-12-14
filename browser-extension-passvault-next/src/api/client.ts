@@ -1,0 +1,131 @@
+import { ApiException, NetworkException } from './errors'
+import type {
+    ApiErrorBody,
+    AuthParamsResponse,
+    ChangePasswordRequest,
+    ChangePasswordResponse,
+    CreateItemRequest,
+    CreateItemResponse,
+    CreateVaultRequest,
+    CreateVaultResponse,
+    DeleteItemResponse,
+    DeleteVaultResponse,
+    ItemListResponse,
+    LoginRequest,
+    LoginResponse,
+    RegisterRequest,
+    RegisterResponse,
+    RotateKeyRequest,
+    RotateKeyResponse,
+    UpdateItemRequest,
+    UpdateItemResponse,
+    VaultListResponse,
+} from './types'
+
+/**
+ * Typisierter Fetch-Client gegen die Nextcloud-PassVault-API, exakt nach
+ * `nextcloud-passvault-next/appinfo/routes.php`. Authentifizierung über HTTP-Basic-Auth
+ * (Nextcloud-Benutzername + App-Passwort, siehe `src/shared/settings.ts`) — das ist die vom
+ * Server ohnehin verlangte Nextcloud-Session-/App-Passwort-Schicht, unabhängig von der
+ * PassVault-eigenen Master-Passwort-Prüfung (Abschnitt 0/10 der Krypto-Spezifikation).
+ *
+ * Läuft ausschließlich im Hintergrund-Service-Worker (`src/background/`) — Popup und
+ * Content-Script sprechen nie direkt mit dem Server, sondern über `chrome.runtime`-Messaging mit
+ * dem Service Worker (siehe `src/shared/messages.ts`), der allein das entschlüsselte
+ * Schlüsselmaterial der laufenden Session hält.
+ */
+export interface PassVaultApiConfig {
+    serverBaseUrl: string
+    username: string
+    appPassword: string
+}
+
+export class PassVaultApiClient {
+    private readonly baseUrl: string
+    private readonly authHeader: string
+
+    constructor(config: PassVaultApiConfig) {
+        this.baseUrl = config.serverBaseUrl.replace(/\/+$/, '') + '/index.php/apps/passvault_next/api/v1'
+        this.authHeader = 'Basic ' + btoa(`${config.username}:${config.appPassword}`)
+    }
+
+    authParams(): Promise<AuthParamsResponse> {
+        return this.request<AuthParamsResponse>('GET', '/auth/params')
+    }
+
+    register(body: RegisterRequest): Promise<RegisterResponse> {
+        return this.request<RegisterResponse>('POST', '/auth/register', body)
+    }
+
+    login(body: LoginRequest): Promise<LoginResponse> {
+        return this.request<LoginResponse>('POST', '/auth/login', body)
+    }
+
+    changePassword(body: ChangePasswordRequest): Promise<ChangePasswordResponse> {
+        return this.request<ChangePasswordResponse>('POST', '/auth/change-password', body)
+    }
+
+    listVaults(): Promise<VaultListResponse> {
+        return this.request<VaultListResponse>('GET', '/vaults')
+    }
+
+    createVault(body: CreateVaultRequest): Promise<CreateVaultResponse> {
+        return this.request<CreateVaultResponse>('POST', '/vaults', body)
+    }
+
+    deleteVault(vaultId: string): Promise<DeleteVaultResponse> {
+        return this.request<DeleteVaultResponse>('DELETE', `/vaults/${encodeURIComponent(vaultId)}`)
+    }
+
+    rotateVaultKey(vaultId: string, body: RotateKeyRequest): Promise<RotateKeyResponse> {
+        return this.request<RotateKeyResponse>('POST', `/vaults/${encodeURIComponent(vaultId)}/rotate-key`, body)
+    }
+
+    listItems(vaultId: string): Promise<ItemListResponse> {
+        return this.request<ItemListResponse>('GET', `/vaults/${encodeURIComponent(vaultId)}/items`)
+    }
+
+    createItem(vaultId: string, body: CreateItemRequest): Promise<CreateItemResponse> {
+        return this.request<CreateItemResponse>('POST', `/vaults/${encodeURIComponent(vaultId)}/items`, body)
+    }
+
+    updateItem(itemId: string, body: UpdateItemRequest): Promise<UpdateItemResponse> {
+        return this.request<UpdateItemResponse>('PUT', `/items/${encodeURIComponent(itemId)}`, body)
+    }
+
+    deleteItem(itemId: string): Promise<DeleteItemResponse> {
+        return this.request<DeleteItemResponse>('DELETE', `/items/${encodeURIComponent(itemId)}`)
+    }
+
+    private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+        let response: Response
+        try {
+            response = await fetch(this.baseUrl + path, {
+                method,
+                headers: {
+                    Authorization: this.authHeader,
+                    'OCS-APIRequest': 'true',
+                    ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+                },
+                body: body !== undefined ? JSON.stringify(body) : undefined,
+                credentials: 'omit',
+            })
+        } catch (error) {
+            throw new NetworkException(
+                error instanceof Error
+                    ? `Server nicht erreichbar: ${error.message}`
+                    : 'Server nicht erreichbar.',
+            )
+        }
+
+        const text = await response.text()
+        const parsed = text.length > 0 ? (JSON.parse(text) as unknown) : {}
+
+        if (!response.ok) {
+            const errorBody = parsed as Partial<ApiErrorBody>
+            throw new ApiException(response.status, errorBody.error ?? 'unknown_error', errorBody.message)
+        }
+
+        return parsed as T
+    }
+}

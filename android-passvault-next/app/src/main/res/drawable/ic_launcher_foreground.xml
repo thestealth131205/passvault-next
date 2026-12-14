@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Stilisiertes Schloss-Symbol, passend zur Rolle als Passwort-Tresor. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#F2C94C"
+        android:pathData="M54,24 C44.6,24 37,31.6 37,41 L37,49 L32,49 C29.8,49 28,50.8 28,53 L28,80 C28,82.2 29.8,84 32,84 L76,84 C78.2,84 80,82.2 80,80 L80,53 C80,50.8 78.2,49 76,49 L71,49 L71,41 C71,31.6 63.4,24 54,24 Z M54,32 C59,32 63,36 63,41 L63,49 L45,49 L45,41 C45,36 49,32 54,32 Z" />
+    <path
+        android:fillColor="#1B2A4A"
+        android:pathData="M54,60 C57.3,60 60,62.7 60,66 C60,68.2 58.8,70.1 57,71.2 L57,76 C57,77.7 55.7,79 54,79 C52.3,79 51,77.7 51,76 L51,71.2 C49.2,70.1 48,68.2 48,66 C48,62.7 50.7,60 54,60 Z" />
+</vector>

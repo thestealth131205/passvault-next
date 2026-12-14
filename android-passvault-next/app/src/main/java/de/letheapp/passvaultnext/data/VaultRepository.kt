@@ -1,0 +1,189 @@
+package de.letheapp.passvaultnext.data
+
+import de.letheapp.passvaultnext.api.ApiException
+import de.letheapp.passvaultnext.api.CreateItemRequest
+import de.letheapp.passvaultnext.api.CreateVaultRequest
+import de.letheapp.passvaultnext.api.ItemDto
+import de.letheapp.passvaultnext.api.PassVaultApi
+import de.letheapp.passvaultnext.api.RotateKeyItemDto
+import de.letheapp.passvaultnext.api.RotateKeyRequest
+import de.letheapp.passvaultnext.api.UpdateItemRequest
+import de.letheapp.passvaultnext.api.VaultDto
+import de.letheapp.passvaultnext.crypto.Base64Codec
+import de.letheapp.passvaultnext.crypto.ItemPlaintext
+import de.letheapp.passvaultnext.crypto.KeyHierarchy
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.UUID
+
+data class VaultState(
+    val vaults: List<VaultDto> = emptyList(),
+    val activeVaultId: String? = null,
+    val itemsByVault: Map<String, List<ItemDto>> = emptyMap(),
+    val decryptedItems: Map<String, ItemPlaintext> = emptyMap(),
+    val loading: Boolean = false,
+) {
+    val activeItems: List<Pair<String, ItemPlaintext>>
+        get() {
+            val vaultId = activeVaultId ?: return emptyList()
+            val items = itemsByVault[vaultId] ?: emptyList()
+            return items.mapNotNull { item -> decryptedItems[item.itemId]?.let { item.itemId to it } }
+        }
+}
+
+/**
+ * Lädt Tresore und Einträge über die API und entschlüsselt sie sofort clientseitig mit den in
+ * [SessionManager] gehaltenen Schlüsseln (Abschnitt 5/7). Enthält niemals Logik, die
+ * Klartext-Felder an den Server sendet — jeder Schreibpfad geht über
+ * [KeyHierarchy.encryptItem], bevor er die API erreicht. Entspricht
+ * nextcloud-passvault-next/src/stores/vault.ts.
+ */
+class VaultRepository(private val api: PassVaultApi, private val session: SessionManager) {
+    private val _state = MutableStateFlow(VaultState())
+    val state: StateFlow<VaultState> = _state.asStateFlow()
+
+    suspend fun loadVaults() {
+        _state.value = _state.value.copy(loading = true)
+        try {
+            val response = api.listVaults()
+            _state.value = _state.value.copy(vaults = response.vaults)
+            val activeVaultId = _state.value.activeVaultId
+            if (activeVaultId == null && response.vaults.isNotEmpty()) {
+                selectVault(response.vaults.first().vaultId)
+            }
+        } finally {
+            _state.value = _state.value.copy(loading = false)
+        }
+    }
+
+    suspend fun selectVault(vaultId: String) {
+        val vk = session.vaultKeyOrThrow(vaultId)
+        _state.value = _state.value.copy(activeVaultId = vaultId, loading = true)
+        try {
+            val response = api.listItems(vaultId)
+            val decrypted = response.items.associate { item ->
+                item.itemId to KeyHierarchy.decryptItem(vk, vaultId, item.itemId, Base64Codec.decode(item.blob))
+            }
+            _state.value = _state.value.copy(
+                itemsByVault = _state.value.itemsByVault + (vaultId to response.items),
+                decryptedItems = _state.value.decryptedItems + decrypted,
+            )
+        } finally {
+            _state.value = _state.value.copy(loading = false)
+        }
+    }
+
+    suspend fun createVault(): String {
+        val ask = session.askOrThrow()
+        val vaultId = UUID.randomUUID().toString()
+        val (vkBlob, vk) = KeyHierarchy.buildNewVault(ask, vaultId)
+        api.createVault(CreateVaultRequest(vaultId, Base64Codec.encode(vkBlob)))
+        session.registerVaultKey(vaultId, vk)
+        loadVaultsOnly()
+        selectVault(vaultId)
+        return vaultId
+    }
+
+    private suspend fun loadVaultsOnly() {
+        _state.value = _state.value.copy(vaults = api.listVaults().vaults)
+    }
+
+    suspend fun deleteVault(vaultId: String) {
+        api.deleteVault(vaultId)
+        val newItemsByVault = _state.value.itemsByVault - vaultId
+        val newActiveVaultId = if (_state.value.activeVaultId == vaultId) null else _state.value.activeVaultId
+        _state.value = _state.value.copy(
+            vaults = _state.value.vaults.filter { it.vaultId != vaultId },
+            itemsByVault = newItemsByVault,
+            activeVaultId = newActiveVaultId,
+        )
+    }
+
+    suspend fun createItem(item: ItemPlaintext) {
+        val vaultId = requireActiveVaultId()
+        val itemId = UUID.randomUUID().toString()
+
+        writeWithRotationRetry(vaultId) { currentVk ->
+            val blob = KeyHierarchy.encryptItem(currentVk, vaultId, itemId, item)
+            api.createItem(vaultId, CreateItemRequest(itemId, Base64Codec.encode(blob)))
+        }
+
+        _state.value = _state.value.copy(decryptedItems = _state.value.decryptedItems + (itemId to item))
+        refreshActiveVaultMetadata()
+    }
+
+    suspend fun updateItem(itemId: String, item: ItemPlaintext) {
+        val vaultId = requireActiveVaultId()
+
+        writeWithRotationRetry(vaultId) { currentVk ->
+            val blob = KeyHierarchy.encryptItem(currentVk, vaultId, itemId, item)
+            api.updateItem(itemId, UpdateItemRequest(Base64Codec.encode(blob)))
+        }
+
+        _state.value = _state.value.copy(decryptedItems = _state.value.decryptedItems + (itemId to item))
+        refreshActiveVaultMetadata()
+    }
+
+    suspend fun deleteItem(itemId: String) {
+        val vaultId = requireActiveVaultId()
+        api.deleteItem(itemId)
+        _state.value = _state.value.copy(
+            decryptedItems = _state.value.decryptedItems - itemId,
+            itemsByVault = _state.value.itemsByVault + (vaultId to (_state.value.itemsByVault[vaultId] ?: emptyList()).filter { it.itemId != itemId }),
+        )
+    }
+
+    /**
+     * Führt einen Schreibvorgang aus; schlägt der Server mit `vk_rotation_required` fehl
+     * (Abschnitt 8, `CryptoService::VK_ENCRYPTION_LIMIT` erreicht), wird zuerst
+     * [performVaultKeyRotation] für den gesamten Tresor durchgeführt und der Schreibvorgang danach
+     * einmalig wiederholt.
+     */
+    private suspend fun writeWithRotationRetry(vaultId: String, write: suspend (ByteArray) -> Unit) {
+        val vk = session.vaultKeyOrThrow(vaultId)
+        try {
+            write(vk)
+        } catch (e: ApiException) {
+            if (e.code == "vk_rotation_required") {
+                performVaultKeyRotation(vaultId)
+                val rotatedVk = session.vaultKeyOrThrow(vaultId)
+                write(rotatedVk)
+                return
+            }
+            throw e
+        }
+    }
+
+    private suspend fun performVaultKeyRotation(vaultId: String) {
+        session.askOrThrow()
+        val oldVk = session.vaultKeyOrThrow(vaultId)
+        val existingItems = _state.value.itemsByVault[vaultId] ?: emptyList()
+
+        val rotation = KeyHierarchy.rotateVaultKey(
+            session.askOrThrow(),
+            vaultId,
+            oldVk,
+            existingItems.map { it.itemId to Base64Codec.decode(it.blob) },
+        )
+
+        api.rotateVaultKey(
+            vaultId,
+            RotateKeyRequest(
+                newVkBlob = Base64Codec.encode(rotation.newVkBlob),
+                items = rotation.items.map { (itemId, blob) -> RotateKeyItemDto(itemId, Base64Codec.encode(blob)) },
+            ),
+        )
+        session.registerVaultKey(vaultId, rotation.newVk)
+        selectVault(vaultId)
+    }
+
+    private suspend fun refreshActiveVaultMetadata() {
+        val vaultId = _state.value.activeVaultId ?: return
+        val response = api.listItems(vaultId)
+        _state.value = _state.value.copy(itemsByVault = _state.value.itemsByVault + (vaultId to response.items))
+    }
+
+    private fun requireActiveVaultId(): String =
+        _state.value.activeVaultId ?: throw IllegalStateException("Kein Tresor ausgewählt.")
+}
