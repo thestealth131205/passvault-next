@@ -29,6 +29,9 @@ class PassVaultApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        Thread.setDefaultUncaughtExceptionHandler(
+            CrashHandler(this, Thread.getDefaultUncaughtExceptionHandler()),
+        )
         credentialsStore = CredentialsStore(this)
 
         val saved = credentialsStore.load()
