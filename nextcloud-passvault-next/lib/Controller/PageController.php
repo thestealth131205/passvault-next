@@ -19,13 +19,13 @@ use OCP\Util;
  * CRUD läuft komplett über die JSON-API in VaultController/ItemController, die das Vue-Frontend
  * per Fetch anspricht.
  */
-#[NoAdminRequired]
-#[NoCSRFRequired]
 class PageController extends Controller {
     public function __construct(IRequest $request) {
         parent::__construct(Application::APP_ID, $request);
     }
 
+    #[NoAdminRequired]
+    #[NoCSRFRequired]
     public function index(): TemplateResponse {
         Util::addScript(Application::APP_ID, Application::APP_ID . '-main');
         Util::addStyle(Application::APP_ID, Application::APP_ID . '-main');
