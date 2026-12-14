@@ -30,7 +30,7 @@ Die vollständige kryptografische Spezifikation liegt im Repository unter docs/c
         <database min-version="8.0">mysql</database>
         <database>pgsql</database>
         <database>sqlite</database>
-        <nextcloud min-version="28" max-version="30"/>
+        <nextcloud min-version="28" max-version="34"/>
     </dependencies>
     <background-jobs>
     </background-jobs>
