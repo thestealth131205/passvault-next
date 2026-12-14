@@ -120,17 +120,17 @@ class AuthController extends Controller {
         }
 
         try {
-            $userSaltRaw = $this->decodeFixedLength($userSalt, CryptoService::USER_SALT_LENGTH, 'userSalt');
+            $userSaltRaw = $this->crypto->decodeFixedLength($userSalt, CryptoService::USER_SALT_LENGTH, 'userSalt');
             [$m, $t, $p] = $this->validateKdfParams($kdfVersion, $kdfParams);
-            $akRaw = $this->decodeFixedLength($ak, CryptoService::AUTH_KEY_LENGTH, 'ak');
-            $askBlobRaw = $this->decodeEnvelope($askBlob, CryptoService::AUTH_KEY_LENGTH, 'askBlob');
+            $akRaw = $this->crypto->decodeFixedLength($ak, CryptoService::AUTH_KEY_LENGTH, 'ak');
+            $askBlobRaw = $this->crypto->decodeFixedEnvelope($askBlob, CryptoService::AUTH_KEY_LENGTH, 'askBlob');
 
             $vaultId = (string)($vault['vaultId'] ?? '');
             $vkBlob = (string)($vault['vkBlob'] ?? '');
             if ($vaultId === '') {
                 throw new ValidationException('vault.vaultId fehlt');
             }
-            $vkBlobRaw = $this->decodeEnvelope($vkBlob, CryptoService::AUTH_KEY_LENGTH, 'vault.vkBlob');
+            $vkBlobRaw = $this->crypto->decodeFixedEnvelope($vkBlob, CryptoService::AUTH_KEY_LENGTH, 'vault.vkBlob');
         } catch (ValidationException $e) {
             return new JSONResponse(['error' => 'invalid_request', 'message' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
         }
@@ -185,7 +185,7 @@ class AuthController extends Controller {
         $userId = $this->requireUserId();
 
         try {
-            $akRaw = $this->decodeFixedLength($ak, CryptoService::AUTH_KEY_LENGTH, 'ak');
+            $akRaw = $this->crypto->decodeFixedLength($ak, CryptoService::AUTH_KEY_LENGTH, 'ak');
         } catch (ValidationException $e) {
             return new JSONResponse(['error' => 'invalid_request', 'message' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
         }
@@ -256,11 +256,11 @@ class AuthController extends Controller {
         }
 
         try {
-            $oldAkRaw = $this->decodeFixedLength($oldAk, CryptoService::AUTH_KEY_LENGTH, 'oldAk');
-            $newUserSaltRaw = $this->decodeFixedLength($newUserSalt, CryptoService::USER_SALT_LENGTH, 'newUserSalt');
+            $oldAkRaw = $this->crypto->decodeFixedLength($oldAk, CryptoService::AUTH_KEY_LENGTH, 'oldAk');
+            $newUserSaltRaw = $this->crypto->decodeFixedLength($newUserSalt, CryptoService::USER_SALT_LENGTH, 'newUserSalt');
             [$m, $t, $p] = $this->validateKdfParams($newKdfVersion, $newKdfParams);
-            $newAkRaw = $this->decodeFixedLength($newAk, CryptoService::AUTH_KEY_LENGTH, 'newAk');
-            $newAskBlobRaw = $this->decodeEnvelope($newAskBlob, CryptoService::AUTH_KEY_LENGTH, 'newAskBlob');
+            $newAkRaw = $this->crypto->decodeFixedLength($newAk, CryptoService::AUTH_KEY_LENGTH, 'newAk');
+            $newAskBlobRaw = $this->crypto->decodeFixedEnvelope($newAskBlob, CryptoService::AUTH_KEY_LENGTH, 'newAskBlob');
         } catch (ValidationException $e) {
             return new JSONResponse(['error' => 'invalid_request', 'message' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
         }
@@ -335,36 +335,5 @@ class AuthController extends Controller {
         }
 
         return [$m, $t, $p];
-    }
-
-    /**
-     * @throws ValidationException
-     */
-    private function decodeFixedLength(string $base64, int $expectedLength, string $fieldName): string {
-        $raw = base64_decode($base64, true);
-        if ($raw === false || \strlen($raw) !== $expectedLength) {
-            throw new ValidationException(sprintf('%s muss Base64-kodiert %d Byte lang sein', $fieldName, $expectedLength));
-        }
-
-        return $raw;
-    }
-
-    /**
-     * Dekodiert und prüft einen Envelope nach Abschnitt 7 für einen Klartext fester Länge
-     * (ASK/VK sind jeweils genau 32 Byte) und validiert zusätzlich das Envelope-Versionsbyte.
-     *
-     * @throws ValidationException
-     */
-    private function decodeEnvelope(string $base64, int $plaintextLength, string $fieldName): string {
-        $raw = base64_decode($base64, true);
-        $expectedLength = $this->crypto->expectedEnvelopeLength($plaintextLength);
-        if ($raw === false || \strlen($raw) !== $expectedLength) {
-            throw new ValidationException(sprintf('%s hat nicht die erwartete Envelope-Länge von %d Byte', $fieldName, $expectedLength));
-        }
-        if (\ord($raw[0]) !== CryptoService::ENVELOPE_VERSION) {
-            throw new ValidationException(sprintf('%s hat eine nicht unterstützte Envelope-Version', $fieldName));
-        }
-
-        return $raw;
     }
 }

@@ -30,6 +30,14 @@ final class CryptoService {
     public const ENVELOPE_VERSION = 0x01;
     public const ENVELOPE_NONCE_LENGTH = 12;
     public const ENVELOPE_TAG_LENGTH = 16;
+    private const ENVELOPE_OVERHEAD = 1 + self::ENVELOPE_NONCE_LENGTH + self::ENVELOPE_TAG_LENGTH;
+
+    /**
+     * Harte Obergrenze an Verschlüsselungsvorgängen je VK laut Abschnitt 8 — konservativ weit
+     * unter der kryptografischen NIST-SP-800-38D-Grenze von ca. 2^32. Bei Erreichen erzwingt die
+     * App eine VK-Rotation (siehe VaultController::rotateKey()).
+     */
+    public const VK_ENCRYPTION_LIMIT = 1_048_576; // 2^20
 
     public function randomBytes(int $length): string {
         return random_bytes($length);
@@ -63,6 +71,60 @@ final class CryptoService {
      * Ciphertext (gleiche Länge wie Klartext, AES-GCM ist längenerhaltend) + 16 Byte Tag.
      */
     public function expectedEnvelopeLength(int $plaintextLength): int {
-        return 1 + self::ENVELOPE_NONCE_LENGTH + $plaintextLength + self::ENVELOPE_TAG_LENGTH;
+        return self::ENVELOPE_OVERHEAD + $plaintextLength;
+    }
+
+    /**
+     * Dekodiert ein Base64-Feld fester Byte-Länge (z. B. `ak`, `userSalt`) — ohne Envelope,
+     * reines Schlüssel-/Salt-Material.
+     *
+     * @throws ValidationException
+     */
+    public function decodeFixedLength(string $base64, int $expectedLength, string $fieldName): string {
+        $raw = base64_decode($base64, true);
+        if ($raw === false || \strlen($raw) !== $expectedLength) {
+            throw new ValidationException(sprintf('%s muss Base64-kodiert %d Byte lang sein', $fieldName, $expectedLength));
+        }
+
+        return $raw;
+    }
+
+    /**
+     * Dekodiert und prüft einen Envelope nach Abschnitt 7 für einen Klartext fester Länge
+     * (ASK- und VK-Blobs sind jeweils genau 32 Byte) inklusive Envelope-Versionsbyte.
+     *
+     * @throws ValidationException
+     */
+    public function decodeFixedEnvelope(string $base64, int $plaintextLength, string $fieldName): string {
+        $raw = base64_decode($base64, true);
+        $expectedLength = $this->expectedEnvelopeLength($plaintextLength);
+        if ($raw === false || \strlen($raw) !== $expectedLength) {
+            throw new ValidationException(sprintf('%s hat nicht die erwartete Envelope-Länge von %d Byte', $fieldName, $expectedLength));
+        }
+        if (\ord($raw[0]) !== self::ENVELOPE_VERSION) {
+            throw new ValidationException(sprintf('%s hat eine nicht unterstützte Envelope-Version', $fieldName));
+        }
+
+        return $raw;
+    }
+
+    /**
+     * Dekodiert und prüft einen Envelope nach Abschnitt 7 für einen Klartext **variabler** Länge
+     * (Tresor-Einträge, Dateianhänge — das Klartext-JSON hat keine feste Größe). Prüft nur die
+     * Mindestlänge (Version + Nonce + Tag, auch bei leerem Ciphertext) und das Versionsbyte, nicht
+     * die exakte Klartextlänge.
+     *
+     * @throws ValidationException
+     */
+    public function decodeVariableEnvelope(string $base64, string $fieldName): string {
+        $raw = base64_decode($base64, true);
+        if ($raw === false || \strlen($raw) < self::ENVELOPE_OVERHEAD) {
+            throw new ValidationException(sprintf('%s hat nicht die erwartete Mindest-Envelope-Länge von %d Byte', $fieldName, self::ENVELOPE_OVERHEAD));
+        }
+        if (\ord($raw[0]) !== self::ENVELOPE_VERSION) {
+            throw new ValidationException(sprintf('%s hat eine nicht unterstützte Envelope-Version', $fieldName));
+        }
+
+        return $raw;
     }
 }

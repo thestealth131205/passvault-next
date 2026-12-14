@@ -18,5 +18,15 @@ return [
         ['name' => 'auth#register', 'url' => '/api/v1/auth/register', 'verb' => 'POST'],
         ['name' => 'auth#login', 'url' => '/api/v1/auth/login', 'verb' => 'POST'],
         ['name' => 'auth#changePassword', 'url' => '/api/v1/auth/change-password', 'verb' => 'POST'],
+
+        ['name' => 'vault#index', 'url' => '/api/v1/vaults', 'verb' => 'GET'],
+        ['name' => 'vault#create', 'url' => '/api/v1/vaults', 'verb' => 'POST'],
+        ['name' => 'vault#destroy', 'url' => '/api/v1/vaults/{vaultId}', 'verb' => 'DELETE'],
+        ['name' => 'vault#rotateKey', 'url' => '/api/v1/vaults/{vaultId}/rotate-key', 'verb' => 'POST'],
+
+        ['name' => 'item#index', 'url' => '/api/v1/vaults/{vaultId}/items', 'verb' => 'GET'],
+        ['name' => 'item#create', 'url' => '/api/v1/vaults/{vaultId}/items', 'verb' => 'POST'],
+        ['name' => 'item#update', 'url' => '/api/v1/items/{itemId}', 'verb' => 'PUT'],
+        ['name' => 'item#destroy', 'url' => '/api/v1/items/{itemId}', 'verb' => 'DELETE'],
     ],
 ];
