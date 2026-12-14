@@ -45,6 +45,10 @@ export function aadItem(vaultId: string, itemId: string): string {
     return `item|v1|${vaultId}|${itemId}`
 }
 
+export function aadAttachment(vaultId: string, itemId: string, attachmentId: string): string {
+    return `attachment|v1|${vaultId}|${itemId}|${attachmentId}`
+}
+
 /** Abschnitt 8: harte Obergrenze an Verschlüsselungsvorgängen je VK, bevor eine Rotation nötig ist. */
 export const VK_ENCRYPTION_LIMIT = 2 ** 20
 
@@ -80,4 +84,19 @@ export function emptyItemPlaintext(): ItemPlaintext {
         totpSecret: '',
         customFields: [],
     }
+}
+
+/**
+ * Klartext-Struktur eines Dateianhangs (Abschnitt 7): Dateiname und MIME-Typ sind clientseitige
+ * Metadaten und müssen daher mitverschlüsselt werden — der Server kennt nach Abschnitt 7 nur den
+ * fertigen Envelope, niemals Dateiname/Typ im Klartext. `data` ist der rohe Dateiinhalt,
+ * Base64-kodiert innerhalb des JSON-Klartexts (gleiches Muster wie `ItemPlaintext`).
+ */
+export const ATTACHMENT_SCHEMA_VERSION = 1
+
+export interface AttachmentPlaintext {
+    schemaVersion: number
+    fileName: string
+    mimeType: string
+    data: string
 }

@@ -55,6 +55,20 @@ export interface ItemDto {
     updatedAt: number
 }
 
+export interface AttachmentMetaDto {
+    attachmentId: string
+    itemId: string
+    vaultId: string
+    envelopeVersion: number
+    size: number
+    createdAt: number
+    updatedAt: number
+}
+
+export interface AttachmentDto extends AttachmentMetaDto {
+    blob: string
+}
+
 export interface ApiErrorBody {
     error: string
     message?: string

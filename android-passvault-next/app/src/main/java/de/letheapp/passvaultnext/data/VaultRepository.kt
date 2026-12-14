@@ -1,27 +1,37 @@
 package de.letheapp.passvaultnext.data
 
 import de.letheapp.passvaultnext.api.ApiException
+import de.letheapp.passvaultnext.api.AttachmentMetaDto
+import de.letheapp.passvaultnext.api.CreateAttachmentRequest
 import de.letheapp.passvaultnext.api.CreateItemRequest
 import de.letheapp.passvaultnext.api.CreateVaultRequest
 import de.letheapp.passvaultnext.api.ItemDto
 import de.letheapp.passvaultnext.api.PassVaultApi
+import de.letheapp.passvaultnext.api.RotateKeyAttachmentDto
 import de.letheapp.passvaultnext.api.RotateKeyItemDto
 import de.letheapp.passvaultnext.api.RotateKeyRequest
 import de.letheapp.passvaultnext.api.UpdateItemRequest
 import de.letheapp.passvaultnext.api.VaultDto
+import de.letheapp.passvaultnext.crypto.AttachmentPlaintext
 import de.letheapp.passvaultnext.crypto.Base64Codec
+import de.letheapp.passvaultnext.crypto.Constants
 import de.letheapp.passvaultnext.crypto.ItemPlaintext
 import de.letheapp.passvaultnext.crypto.KeyHierarchy
+import de.letheapp.passvaultnext.crypto.RotationAttachmentInput
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
+
+/** Entschlüsseltes Ergebnis eines Anhang-Downloads (Abschnitt 7) — Rohbytes plus Metadaten. */
+data class DecryptedAttachment(val fileName: String, val mimeType: String, val bytes: ByteArray)
 
 data class VaultState(
     val vaults: List<VaultDto> = emptyList(),
     val activeVaultId: String? = null,
     val itemsByVault: Map<String, List<ItemDto>> = emptyMap(),
     val decryptedItems: Map<String, ItemPlaintext> = emptyMap(),
+    val attachmentsByItem: Map<String, List<AttachmentMetaDto>> = emptyMap(),
     val loading: Boolean = false,
 ) {
     val activeItems: List<Pair<String, ItemPlaintext>>
@@ -130,7 +140,60 @@ class VaultRepository(private val api: PassVaultApi, private val session: Sessio
         api.deleteItem(itemId)
         _state.value = _state.value.copy(
             decryptedItems = _state.value.decryptedItems - itemId,
+            attachmentsByItem = _state.value.attachmentsByItem - itemId,
             itemsByVault = _state.value.itemsByVault + (vaultId to (_state.value.itemsByVault[vaultId] ?: emptyList()).filter { it.itemId != itemId }),
+        )
+    }
+
+    /** Lädt die Metadaten (ohne Inhalt) aller Anhänge eines Eintrags (Abschnitt 7). */
+    suspend fun listAttachments(itemId: String) {
+        val response = api.listAttachments(itemId)
+        _state.value = _state.value.copy(attachmentsByItem = _state.value.attachmentsByItem + (itemId to response.attachments))
+    }
+
+    /**
+     * Verschlüsselt eine lokale Datei mit dem aktiven VK und lädt sie als neuen Anhang hoch
+     * (Abschnitt 7). Nutzt denselben `vk_rotation_required`-Retry wie Item-Schreibvorgänge, da
+     * Anhänge ebenfalls gegen [Constants.VK_ENCRYPTION_LIMIT] zählen.
+     */
+    suspend fun uploadAttachment(itemId: String, fileName: String, mimeType: String, bytes: ByteArray) {
+        val vaultId = requireActiveVaultId()
+        val attachmentId = UUID.randomUUID().toString()
+
+        val plaintext = AttachmentPlaintext(
+            fileName = fileName,
+            mimeType = mimeType,
+            data = Base64Codec.encode(bytes),
+        )
+
+        writeWithRotationRetry(vaultId) { currentVk ->
+            val blob = KeyHierarchy.encryptAttachment(currentVk, vaultId, itemId, attachmentId, plaintext)
+            api.createAttachment(itemId, CreateAttachmentRequest(attachmentId, Base64Codec.encode(blob)))
+        }
+
+        listAttachments(itemId)
+    }
+
+    /** Lädt einen Anhang herunter und entschlüsselt ihn zu Rohbytes samt Metadaten. */
+    suspend fun downloadAttachment(attachmentId: String, itemId: String): DecryptedAttachment {
+        val vaultId = requireActiveVaultId()
+        val vk = session.vaultKeyOrThrow(vaultId)
+
+        val dto = api.getAttachment(attachmentId)
+        val plaintext = KeyHierarchy.decryptAttachment(vk, vaultId, itemId, attachmentId, Base64Codec.decode(dto.blob))
+
+        return DecryptedAttachment(
+            fileName = plaintext.fileName,
+            mimeType = plaintext.mimeType,
+            bytes = Base64Codec.decode(plaintext.data),
+        )
+    }
+
+    suspend fun deleteAttachment(attachmentId: String, itemId: String) {
+        api.deleteAttachment(attachmentId)
+        _state.value = _state.value.copy(
+            attachmentsByItem = _state.value.attachmentsByItem +
+                (itemId to (_state.value.attachmentsByItem[itemId] ?: emptyList()).filter { it.attachmentId != attachmentId }),
         )
     }
 
@@ -155,16 +218,37 @@ class VaultRepository(private val api: PassVaultApi, private val session: Sessio
         }
     }
 
+    /**
+     * Sammelt vor der Rotation alle Anhänge aller Items des Tresors ein (GET Metadaten je Item,
+     * dann GET je Anhang für den vollen Blob) — analog zu
+     * nextcloud-passvault-next/src/stores/vault.ts::performVaultKeyRotation(). Der Server
+     * verlangt, dass die rotierte Anhangs-Menge exakt den vorhandenen Anhängen des Tresors
+     * entspricht (sonst `attachment_set_mismatch`).
+     */
     private suspend fun performVaultKeyRotation(vaultId: String) {
         session.askOrThrow()
         val oldVk = session.vaultKeyOrThrow(vaultId)
         val existingItems = _state.value.itemsByVault[vaultId] ?: emptyList()
+
+        val existingAttachments = mutableListOf<RotationAttachmentInput>()
+        for (item in existingItems) {
+            val metas = api.listAttachments(item.itemId).attachments
+            for (meta in metas) {
+                val dto = api.getAttachment(meta.attachmentId)
+                existingAttachments += RotationAttachmentInput(
+                    attachmentId = meta.attachmentId,
+                    itemId = item.itemId,
+                    blob = Base64Codec.decode(dto.blob),
+                )
+            }
+        }
 
         val rotation = KeyHierarchy.rotateVaultKey(
             session.askOrThrow(),
             vaultId,
             oldVk,
             existingItems.map { it.itemId to Base64Codec.decode(it.blob) },
+            existingAttachments,
         )
 
         api.rotateVaultKey(
@@ -172,6 +256,9 @@ class VaultRepository(private val api: PassVaultApi, private val session: Sessio
             RotateKeyRequest(
                 newVkBlob = Base64Codec.encode(rotation.newVkBlob),
                 items = rotation.items.map { (itemId, blob) -> RotateKeyItemDto(itemId, Base64Codec.encode(blob)) },
+                attachments = rotation.attachments.map { (attachmentId, blob) ->
+                    RotateKeyAttachmentDto(attachmentId, Base64Codec.encode(blob))
+                },
             ),
         )
         session.registerVaultKey(vaultId, rotation.newVk)

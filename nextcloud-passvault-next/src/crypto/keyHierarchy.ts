@@ -1,6 +1,7 @@
 import { decryptEnvelope, encryptToEnvelope } from './aesgcm'
 import {
     aadAccountKey,
+    aadAttachment,
     aadItem,
     aadVaultKey,
     HKDF_INFO_AUTH_KEY_V1,
@@ -9,7 +10,7 @@ import {
     KEY_LENGTH,
     USER_SALT_LENGTH,
 } from './constants'
-import type { ItemPlaintext } from './constants'
+import type { AttachmentPlaintext, ItemPlaintext } from './constants'
 import { base64ToBytes, bytesToBase64, bytesToUtf8, utf8ToBytes } from './encoding'
 import { deriveMasterKey } from './argon2'
 import { hkdfExpand } from './hkdf'
@@ -176,17 +177,51 @@ export async function decryptItem(
     return JSON.parse(bytesToUtf8(plaintext)) as ItemPlaintext
 }
 
+/** Verschlüsselt einen Dateianhang (Abschnitt 7) als JSON-Klartext mit `vk`. */
+export async function encryptAttachment(
+    vk: Uint8Array<ArrayBuffer>,
+    vaultId: string,
+    itemId: string,
+    attachmentId: string,
+    attachment: AttachmentPlaintext,
+): Promise<string> {
+    const plaintext = utf8ToBytes(JSON.stringify(attachment))
+    const envelope = await encryptToEnvelope(vk, plaintext, aadAttachment(vaultId, itemId, attachmentId))
+    return bytesToBase64(envelope)
+}
+
+/** Entschlüsselt einen Dateianhang-Blob (Abschnitt 7) zurück zum JSON-Klartext-Objekt. */
+export async function decryptAttachment(
+    vk: Uint8Array<ArrayBuffer>,
+    vaultId: string,
+    itemId: string,
+    attachmentId: string,
+    blobBase64: string,
+): Promise<AttachmentPlaintext> {
+    const envelope = base64ToBytes(blobBase64)
+    const plaintext = await decryptEnvelope(vk, envelope, aadAttachment(vaultId, itemId, attachmentId))
+    return JSON.parse(bytesToUtf8(plaintext)) as AttachmentPlaintext
+}
+
 /**
- * VK-Rotation (Abschnitt 8): entschlüsselt alle übergebenen Items mit dem alten VK, erzeugt
- * einen neuen VK, verschlüsselt den neuen VK-Blob sowie alle Items neu. Gibt den kompletten neuen
- * Zustand zurück, den der Aufrufer unverändert an `VaultController::rotateKey()` sendet.
+ * VK-Rotation (Abschnitt 8): entschlüsselt alle übergebenen Items und Anhänge mit dem alten VK,
+ * erzeugt einen neuen VK, verschlüsselt den neuen VK-Blob sowie alle Items und Anhänge neu. Gibt
+ * den kompletten neuen Zustand zurück, den der Aufrufer unverändert an
+ * `VaultController::rotateKey()` sendet (Items und Anhänge müssen dort exakt die vorhandenen
+ * Mengen widerspiegeln, siehe `item_set_mismatch`/`attachment_set_mismatch`).
  */
 export async function rotateVaultKey(
     ask: Uint8Array<ArrayBuffer>,
     vaultId: string,
     oldVk: Uint8Array<ArrayBuffer>,
     items: Array<{ itemId: string; blob: string }>,
-): Promise<{ newVk: Uint8Array<ArrayBuffer>; newVkBlob: string; items: Array<{ itemId: string; blob: string }> }> {
+    attachments: Array<{ attachmentId: string; itemId: string; blob: string }> = [],
+): Promise<{
+    newVk: Uint8Array<ArrayBuffer>
+    newVkBlob: string
+    items: Array<{ itemId: string; blob: string }>
+    attachments: Array<{ attachmentId: string; blob: string }>
+}> {
     const newVk = randomBytes(KEY_LENGTH)
     const newVkBlob = bytesToBase64(await encryptToEnvelope(ask, newVk, aadVaultKey(vaultId)))
 
@@ -197,5 +232,12 @@ export async function rotateVaultKey(
         reencrypted.push({ itemId: item.itemId, blob })
     }
 
-    return { newVk, newVkBlob, items: reencrypted }
+    const reencryptedAttachments: Array<{ attachmentId: string; blob: string }> = []
+    for (const attachment of attachments) {
+        const plaintext = await decryptAttachment(oldVk, vaultId, attachment.itemId, attachment.attachmentId, attachment.blob)
+        const blob = await encryptAttachment(newVk, vaultId, attachment.itemId, attachment.attachmentId, plaintext)
+        reencryptedAttachments.push({ attachmentId: attachment.attachmentId, blob })
+    }
+
+    return { newVk, newVkBlob, items: reencrypted, attachments: reencryptedAttachments }
 }

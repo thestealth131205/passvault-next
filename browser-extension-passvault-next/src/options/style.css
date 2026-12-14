@@ -72,3 +72,84 @@ button.secondary { background: var(--bg-elevated); color: var(--text); border: 1
     padding-left: 10px;
     margin-top: 6px;
 }
+
+button.danger, button.secondary.danger {
+    background: rgba(226, 87, 76, 0.15);
+    border: 1px solid #e2574c;
+    color: #ffb4ad;
+}
+button.danger:hover, button.secondary.danger:hover { background: rgba(226, 87, 76, 0.28); }
+
+.btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.item-attachment-list { display: flex; flex-direction: column; gap: 10px; }
+
+.item-attachment-row {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px 12px;
+    background: var(--bg-elevated);
+}
+
+.item-attachment-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.item-attachment-title { font-size: 13px; }
+
+.attachment-panel {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+}
+
+.attachment-table { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+
+.attachment-row {
+    display: grid;
+    grid-template-columns: 80px 1fr auto;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+}
+
+.attachment-meta { color: var(--text-muted); font-size: 12px; }
+
+input[type="file"] {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--text);
+    padding: 9px 11px;
+    font-size: 13px;
+    width: 100%;
+}
+
+.import-preview {
+    max-height: 260px;
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    margin: 10px 0;
+}
+
+.import-preview-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 8px;
+    padding: 6px 10px;
+    font-size: 12px;
+    border-bottom: 1px solid var(--border);
+}
+.import-preview-row:last-child { border-bottom: none; }
+
+.import-preview-header {
+    font-weight: 600;
+    color: var(--text-muted);
+    background: var(--bg-elevated);
+    position: sticky;
+    top: 0;
+}

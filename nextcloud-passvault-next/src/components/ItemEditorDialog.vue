@@ -38,6 +38,33 @@
                     </NcButton>
                 </div>
 
+                <div v-if="itemId" class="passvault-editor__attachments">
+                    <h4>Anhänge</h4>
+                    <p v-if="attachmentError" class="passvault-editor__error">{{ attachmentError }}</p>
+                    <ul v-if="attachments.length > 0" class="passvault-editor__attachment-list">
+                        <li v-for="attachment in attachments" :key="attachment.attachmentId" class="passvault-editor__attachment">
+                            <span>{{ formatSize(attachment.size) }}</span>
+                            <NcButton
+                                variant="tertiary"
+                                :disabled="attachmentBusy"
+                                @click="onDownloadAttachment(attachment.attachmentId)"
+                            >
+                                Herunterladen
+                            </NcButton>
+                            <NcButton
+                                variant="tertiary"
+                                :disabled="attachmentBusy"
+                                @click="onDeleteAttachment(attachment.attachmentId)"
+                            >
+                                Löschen
+                            </NcButton>
+                        </li>
+                    </ul>
+                    <p v-else-if="!attachmentBusy">Keine Anhänge vorhanden.</p>
+
+                    <input ref="fileInput" type="file" class="passvault-editor__file-input" :disabled="attachmentBusy" @change="onFileSelected" />
+                </div>
+
                 <p v-if="errorMessage" class="passvault-editor__error">{{ errorMessage }}</p>
 
                 <div class="passvault-editor__actions">
@@ -52,17 +79,19 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, toRefs } from 'vue'
+import { computed, onMounted, reactive, ref, toRefs } from 'vue'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcModal from '@nextcloud/vue/components/NcModal'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { ITEM_SCHEMA_VERSION } from '../crypto/constants'
 import type { ItemPlaintext } from '../crypto/constants'
 import { generatePassword } from '../crypto/passwordGenerator'
+import { useVaultStore } from '../stores/vault'
 
 const props = defineProps<{
     initial: ItemPlaintext | null
     saving: boolean
+    itemId?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -70,9 +99,97 @@ const emit = defineEmits<{
     save: [item: ItemPlaintext]
 }>()
 
+const vaultStore = useVaultStore()
+
 const { saving } = toRefs(props)
 const isNew = !props.initial
 const errorMessage = ref('')
+const attachmentError = ref('')
+const attachmentBusy = ref(false)
+const fileInput = ref<HTMLInputElement | null>(null)
+
+const attachments = computed(() => (props.itemId ? vaultStore.attachmentsByItem[props.itemId] ?? [] : []))
+
+onMounted(async () => {
+    if (props.itemId) {
+        attachmentBusy.value = true
+        try {
+            await vaultStore.loadAttachments(props.itemId)
+        } catch (error) {
+            attachmentError.value = error instanceof Error ? error.message : 'Anhänge konnten nicht geladen werden.'
+        } finally {
+            attachmentBusy.value = false
+        }
+    }
+})
+
+function formatSize(bytes: number): string {
+    if (bytes < 1024) {
+        return `${bytes} B`
+    }
+    if (bytes < 1024 * 1024) {
+        return `${(bytes / 1024).toFixed(1)} KB`
+    }
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+async function onFileSelected(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement
+    const file = input.files?.[0]
+    if (!file || !props.itemId) {
+        return
+    }
+
+    attachmentError.value = ''
+    attachmentBusy.value = true
+    try {
+        await vaultStore.uploadAttachment(props.itemId, file)
+    } catch (error) {
+        attachmentError.value = error instanceof Error ? error.message : 'Anhang konnte nicht hochgeladen werden.'
+    } finally {
+        attachmentBusy.value = false
+        if (fileInput.value) {
+            fileInput.value.value = ''
+        }
+    }
+}
+
+async function onDownloadAttachment(attachmentId: string): Promise<void> {
+    if (!props.itemId) {
+        return
+    }
+    attachmentError.value = ''
+    attachmentBusy.value = true
+    try {
+        const { fileName, mimeType, bytes } = await vaultStore.downloadAttachment(attachmentId, props.itemId)
+        const blob = new Blob([bytes], { type: mimeType })
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = fileName
+        link.click()
+        URL.revokeObjectURL(url)
+    } catch (error) {
+        attachmentError.value = error instanceof Error ? error.message : 'Anhang konnte nicht heruntergeladen werden.'
+    } finally {
+        attachmentBusy.value = false
+    }
+}
+
+async function onDeleteAttachment(attachmentId: string): Promise<void> {
+    if (!props.itemId) {
+        return
+    }
+    attachmentError.value = ''
+    attachmentBusy.value = true
+    try {
+        await vaultStore.deleteAttachment(attachmentId, props.itemId)
+    } catch (error) {
+        attachmentError.value = error instanceof Error ? error.message : 'Anhang konnte nicht gelöscht werden.'
+    } finally {
+        attachmentBusy.value = false
+    }
+}
 
 const form = reactive<ItemPlaintext>(
     props.initial
@@ -150,6 +267,33 @@ function onSave(): void {
 
 .passvault-editor__error {
     color: var(--color-error);
+}
+
+.passvault-editor__attachments {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    border-top: 1px solid var(--color-border);
+    padding-top: 12px;
+}
+
+.passvault-editor__attachment-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.passvault-editor__attachment {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.passvault-editor__file-input {
+    margin-top: 4px;
 }
 
 .passvault-editor__actions {

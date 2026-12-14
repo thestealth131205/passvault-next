@@ -75,7 +75,14 @@ data class DeleteVaultResponse(val deleted: Boolean)
 data class RotateKeyItemDto(val itemId: String, val blob: String)
 
 @Serializable
-data class RotateKeyRequest(val newVkBlob: String, val items: List<RotateKeyItemDto>)
+data class RotateKeyAttachmentDto(val attachmentId: String, val blob: String)
+
+@Serializable
+data class RotateKeyRequest(
+    val newVkBlob: String,
+    val items: List<RotateKeyItemDto>,
+    val attachments: List<RotateKeyAttachmentDto> = emptyList(),
+)
 
 @Serializable
 data class RotateKeyResponse(val rotated: Boolean, val vaultId: String, val encCount: Int)
@@ -106,6 +113,41 @@ data class UpdateItemResponse(val itemId: String, val updatedAt: Long)
 
 @Serializable
 data class DeleteItemResponse(val deleted: Boolean)
+
+/** DTOs für nextcloud-passvault-next/lib/Controller/AttachmentController.php. */
+@Serializable
+data class AttachmentMetaDto(
+    val attachmentId: String,
+    val itemId: String,
+    val vaultId: String,
+    val envelopeVersion: Int,
+    val size: Long,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
+@Serializable
+data class AttachmentListResponse(val attachments: List<AttachmentMetaDto>)
+
+@Serializable
+data class AttachmentDto(
+    val attachmentId: String,
+    val itemId: String,
+    val vaultId: String,
+    val envelopeVersion: Int,
+    val blob: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
+@Serializable
+data class CreateAttachmentRequest(val attachmentId: String, val blob: String)
+
+@Serializable
+data class CreateAttachmentResponse(val attachmentId: String, val createdAt: Long)
+
+@Serializable
+data class DeleteAttachmentResponse(val deleted: Boolean)
 
 @Serializable
 data class ApiErrorBody(val error: String, val message: String? = null)

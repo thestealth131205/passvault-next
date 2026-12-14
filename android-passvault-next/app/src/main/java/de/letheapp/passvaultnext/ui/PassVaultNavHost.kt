@@ -14,6 +14,8 @@ import de.letheapp.passvaultnext.PassVaultApplication
 import de.letheapp.passvaultnext.data.CredentialsStore
 import de.letheapp.passvaultnext.data.SessionStatus
 import de.letheapp.passvaultnext.ui.screens.ChangePasswordScreen
+import de.letheapp.passvaultnext.ui.screens.ErrorScreen
+import de.letheapp.passvaultnext.ui.screens.ImportScreen
 import de.letheapp.passvaultnext.ui.screens.ItemEditorScreen
 import de.letheapp.passvaultnext.ui.screens.RegisterScreen
 import de.letheapp.passvaultnext.ui.screens.ServerSetupScreen
@@ -26,6 +28,7 @@ private const val ROUTE_UNLOCK = "unlock"
 private const val ROUTE_VAULT_LIST = "vault_list"
 private const val ROUTE_CHANGE_PASSWORD = "change_password"
 private const val ROUTE_ITEM_EDITOR = "item_editor/{itemId}"
+private const val ROUTE_IMPORT = "import"
 private const val NEW_ITEM_MARKER = "__new__"
 
 /**
@@ -87,6 +90,28 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                 LaunchedEffect(Unit) { navController.navigate(ROUTE_SERVER_SETUP) { popUpTo(0) } }
                 return@composable
             }
+            val sessionState by session.state.collectAsState()
+            if (sessionState.status == SessionStatus.LOADING) {
+                LaunchedEffect(Unit) {
+                    val username = app.credentialsStore.load()?.username ?: sessionState.userId
+                    session.init(username)
+                }
+                return@composable
+            }
+            if (sessionState.status == SessionStatus.NEEDS_REGISTRATION) {
+                LaunchedEffect(Unit) {
+                    navController.navigate(ROUTE_REGISTER) { popUpTo(ROUTE_UNLOCK) { inclusive = true } }
+                }
+                return@composable
+            }
+            if (sessionState.status == SessionStatus.ERROR) {
+                ErrorScreen(message = sessionState.errorMessage) {
+                    app.disconnect()
+                    connected = false
+                    navController.navigate(ROUTE_SERVER_SETUP) { popUpTo(0) }
+                }
+                return@composable
+            }
             UnlockScreen { password ->
                 try {
                     session.unlock(password)
@@ -123,6 +148,16 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                     navController.navigate(ROUTE_UNLOCK) { popUpTo(ROUTE_VAULT_LIST) { inclusive = true } }
                 },
                 onOpenChangePassword = { navController.navigate(ROUTE_CHANGE_PASSWORD) },
+                onOpenImport = { navController.navigate(ROUTE_IMPORT) },
+            )
+        }
+
+        composable(ROUTE_IMPORT) {
+            val vaultRepository = app.vaultRepository ?: return@composable
+            ImportScreen(
+                onImportItem = { item -> vaultRepository.createItem(item) },
+                onFinished = { navController.popBackStack() },
+                onCancel = { navController.popBackStack() },
             )
         }
 
@@ -145,10 +180,14 @@ fun PassVaultNavHost(app: PassVaultApplication) {
             val itemId = backStackEntry.arguments?.getString("itemId")
             val vaultRepository = app.vaultRepository ?: return@composable
             val vaultState by vaultRepository.state.collectAsState()
-            val existingItem = if (itemId == null || itemId == NEW_ITEM_MARKER) null else vaultState.decryptedItems[itemId]
+            val isNewItem = itemId == null || itemId == NEW_ITEM_MARKER
+            val existingItem = if (isNewItem) null else vaultState.decryptedItems[itemId]
+            val existingItemId = if (isNewItem) null else itemId
 
             ItemEditorScreen(
+                existingItemId = existingItemId,
                 existingItem = existingItem,
+                attachments = existingItemId?.let { vaultState.attachmentsByItem[it] } ?: emptyList(),
                 onSave = { item ->
                     if (existingItem == null || itemId == null || itemId == NEW_ITEM_MARKER) {
                         vaultRepository.createItem(item)
@@ -158,6 +197,16 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                     navController.popBackStack()
                 },
                 onCancel = { navController.popBackStack() },
+                onLoadAttachments = { vaultRepository.listAttachments(existingItemId!!) },
+                onUploadAttachment = { fileName, mimeType, bytes ->
+                    vaultRepository.uploadAttachment(existingItemId!!, fileName, mimeType, bytes)
+                },
+                onDownloadAttachment = { attachmentId ->
+                    vaultRepository.downloadAttachment(attachmentId, existingItemId!!)
+                },
+                onDeleteAttachment = { attachmentId ->
+                    vaultRepository.deleteAttachment(attachmentId, existingItemId!!)
+                },
             )
         }
     }

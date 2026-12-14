@@ -91,9 +91,15 @@ export interface RotateKeyItemDto {
     blob: string
 }
 
+export interface RotateKeyAttachmentDto {
+    attachmentId: string
+    blob: string
+}
+
 export interface RotateKeyRequest {
     newVkBlob: string
     items: RotateKeyItemDto[]
+    attachments: RotateKeyAttachmentDto[]
 }
 
 export interface RotateKeyResponse {
@@ -134,6 +140,50 @@ export interface UpdateItemResponse {
 }
 
 export interface DeleteItemResponse {
+    deleted: boolean
+}
+
+/**
+ * Metadaten-Variante eines Dateianhangs ohne `blob` (Pendant zu `AttachmentController::index()`
+ * in `nextcloud-passvault-next/lib/Controller/AttachmentController.php`) — der volle Envelope
+ * wird erst einzeln über `getAttachment()`/`AttachmentDto` nachgeladen, da Anhänge groß sein
+ * können.
+ */
+export interface AttachmentMetaDto {
+    attachmentId: string
+    itemId: string
+    vaultId: string
+    envelopeVersion: number
+    size: number
+    createdAt: number
+    updatedAt: number
+}
+
+export interface AttachmentDto {
+    attachmentId: string
+    itemId: string
+    vaultId: string
+    envelopeVersion: number
+    blob: string
+    createdAt: number
+    updatedAt: number
+}
+
+export interface AttachmentListResponse {
+    attachments: AttachmentMetaDto[]
+}
+
+export interface CreateAttachmentRequest {
+    attachmentId: string
+    blob: string
+}
+
+export interface CreateAttachmentResponse {
+    attachmentId: string
+    createdAt: number
+}
+
+export interface DeleteAttachmentResponse {
     deleted: boolean
 }
 

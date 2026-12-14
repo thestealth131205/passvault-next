@@ -50,4 +50,19 @@ interface PassVaultApi {
 
     @DELETE("api/v1/items/{itemId}")
     suspend fun deleteItem(@Path("itemId") itemId: String): DeleteItemResponse
+
+    @GET("api/v1/items/{itemId}/attachments")
+    suspend fun listAttachments(@Path("itemId") itemId: String): AttachmentListResponse
+
+    @POST("api/v1/items/{itemId}/attachments")
+    suspend fun createAttachment(
+        @Path("itemId") itemId: String,
+        @Body body: CreateAttachmentRequest,
+    ): CreateAttachmentResponse
+
+    @GET("api/v1/attachments/{attachmentId}")
+    suspend fun getAttachment(@Path("attachmentId") attachmentId: String): AttachmentDto
+
+    @DELETE("api/v1/attachments/{attachmentId}")
+    suspend fun deleteAttachment(@Path("attachmentId") attachmentId: String): DeleteAttachmentResponse
 }

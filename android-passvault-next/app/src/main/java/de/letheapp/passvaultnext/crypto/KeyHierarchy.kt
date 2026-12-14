@@ -39,7 +39,11 @@ data class VaultRotationResult(
     val newVk: ByteArray,
     val newVkBlob: ByteArray,
     val items: List<Pair<String, ByteArray>>,
+    val attachments: List<Pair<String, ByteArray>>,
 )
+
+/** Ein Anhang-Blob zusammen mit seinem Eltern-Item, wie er bei einer VK-Rotation eingesammelt wird. */
+data class RotationAttachmentInput(val attachmentId: String, val itemId: String, val blob: ByteArray)
 
 /**
  * Schlüssel-Hierarchie nach docs/crypto-spec.md Abschnitt 3-8. Entspricht
@@ -146,15 +150,43 @@ object KeyHierarchy {
         return json.decodeFromString(ItemPlaintext.serializer(), String(plaintext, Charsets.UTF_8))
     }
 
+    /** Verschlüsselt einen Dateianhang (Abschnitt 7) als JSON-Klartext mit `vk`. */
+    fun encryptAttachment(
+        vk: ByteArray,
+        vaultId: String,
+        itemId: String,
+        attachmentId: String,
+        attachment: AttachmentPlaintext,
+    ): ByteArray {
+        val plaintext = json.encodeToString(attachment).toByteArray(Charsets.UTF_8)
+        return AesGcm.encryptToEnvelope(vk, plaintext, Constants.aadAttachment(vaultId, itemId, attachmentId))
+    }
+
+    /** Entschlüsselt einen Dateianhang-Blob (Abschnitt 7) zurück zum Klartext-Objekt. */
+    fun decryptAttachment(
+        vk: ByteArray,
+        vaultId: String,
+        itemId: String,
+        attachmentId: String,
+        blob: ByteArray,
+    ): AttachmentPlaintext {
+        val plaintext = AesGcm.decryptEnvelope(vk, blob, Constants.aadAttachment(vaultId, itemId, attachmentId))
+        return json.decodeFromString(AttachmentPlaintext.serializer(), String(plaintext, Charsets.UTF_8))
+    }
+
     /**
-     * VK-Rotation (Abschnitt 8): entschlüsselt alle übergebenen Items mit dem alten VK, erzeugt
-     * einen neuen VK, verschlüsselt den neuen VK-Blob sowie alle Items neu.
+     * VK-Rotation (Abschnitt 8): entschlüsselt alle übergebenen Items und Anhänge mit dem alten
+     * VK, erzeugt einen neuen VK, verschlüsselt den neuen VK-Blob sowie alle Items und Anhänge
+     * neu. `attachments` muss exakt die vorhandenen Anhänge des Tresors widerspiegeln (der Server
+     * prüft das in `VaultController::rotateKey()` und lehnt sonst mit `attachment_set_mismatch`
+     * ab).
      */
     fun rotateVaultKey(
         ask: ByteArray,
         vaultId: String,
         oldVk: ByteArray,
         items: List<Pair<String, ByteArray>>,
+        attachments: List<RotationAttachmentInput> = emptyList(),
     ): VaultRotationResult {
         val newVk = SecureBytes.randomBytes(Constants.KEY_LENGTH)
         val newVkBlob = AesGcm.encryptToEnvelope(ask, newVk, Constants.aadVaultKey(vaultId))
@@ -164,6 +196,12 @@ object KeyHierarchy {
             itemId to encryptItem(newVk, vaultId, itemId, plaintext)
         }
 
-        return VaultRotationResult(newVk, newVkBlob, reencrypted)
+        val reencryptedAttachments = attachments.map { attachment ->
+            val plaintext = decryptAttachment(oldVk, vaultId, attachment.itemId, attachment.attachmentId, attachment.blob)
+            val blob = encryptAttachment(newVk, vaultId, attachment.itemId, attachment.attachmentId, plaintext)
+            attachment.attachmentId to blob
+        }
+
+        return VaultRotationResult(newVk, newVkBlob, reencrypted, reencryptedAttachments)
     }
 }

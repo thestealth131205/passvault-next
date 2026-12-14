@@ -38,9 +38,15 @@ object Constants {
     fun aadItem(vaultId: String, itemId: String): ByteArray =
         "item|v1|$vaultId|$itemId".toByteArray(Charsets.UTF_8)
 
+    fun aadAttachment(vaultId: String, itemId: String, attachmentId: String): ByteArray =
+        "attachment|v1|$vaultId|$itemId|$attachmentId".toByteArray(Charsets.UTF_8)
+
     /** Abschnitt 8: harte Obergrenze an Verschlüsselungsvorgängen je VK, bevor rotiert werden muss. */
     const val VK_ENCRYPTION_LIMIT = 1 shl 20
 
     /** Abschnitt 7: Klartext-Schema-Version eines Tresor-Eintrags. */
     const val ITEM_SCHEMA_VERSION = 1
+
+    /** Abschnitt 7: Klartext-Schema-Version eines Dateianhangs. */
+    const val ATTACHMENT_SCHEMA_VERSION = 1
 }

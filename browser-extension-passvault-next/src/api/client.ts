@@ -1,13 +1,18 @@
 import { ApiException, NetworkException } from './errors'
 import type {
     ApiErrorBody,
+    AttachmentDto,
+    AttachmentListResponse,
     AuthParamsResponse,
     ChangePasswordRequest,
     ChangePasswordResponse,
+    CreateAttachmentRequest,
+    CreateAttachmentResponse,
     CreateItemRequest,
     CreateItemResponse,
     CreateVaultRequest,
     CreateVaultResponse,
+    DeleteAttachmentResponse,
     DeleteItemResponse,
     DeleteVaultResponse,
     ItemListResponse,
@@ -95,6 +100,22 @@ export class PassVaultApiClient {
 
     deleteItem(itemId: string): Promise<DeleteItemResponse> {
         return this.request<DeleteItemResponse>('DELETE', `/items/${encodeURIComponent(itemId)}`)
+    }
+
+    listAttachments(itemId: string): Promise<AttachmentListResponse> {
+        return this.request<AttachmentListResponse>('GET', `/items/${encodeURIComponent(itemId)}/attachments`)
+    }
+
+    createAttachment(itemId: string, body: CreateAttachmentRequest): Promise<CreateAttachmentResponse> {
+        return this.request<CreateAttachmentResponse>('POST', `/items/${encodeURIComponent(itemId)}/attachments`, body)
+    }
+
+    getAttachment(attachmentId: string): Promise<AttachmentDto> {
+        return this.request<AttachmentDto>('GET', `/attachments/${encodeURIComponent(attachmentId)}`)
+    }
+
+    deleteAttachment(attachmentId: string): Promise<DeleteAttachmentResponse> {
+        return this.request<DeleteAttachmentResponse>('DELETE', `/attachments/${encodeURIComponent(attachmentId)}`)
     }
 
     private async request<T>(method: string, path: string, body?: unknown): Promise<T> {

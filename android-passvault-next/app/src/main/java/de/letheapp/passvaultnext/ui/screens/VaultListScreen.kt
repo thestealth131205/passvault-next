@@ -58,6 +58,7 @@ fun VaultListScreen(
     onDeleteItem: suspend (String) -> Unit,
     onLock: () -> Unit,
     onOpenChangePassword: () -> Unit,
+    onOpenImport: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var vaultMenuExpanded by remember { mutableStateOf(false) }
@@ -101,6 +102,13 @@ fun VaultListScreen(
                         Icon(Icons.Filled.MoreVert, contentDescription = "Mehr")
                     }
                     DropdownMenu(expanded = overflowMenuExpanded, onDismissRequest = { overflowMenuExpanded = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Einträge importieren") },
+                            onClick = {
+                                overflowMenuExpanded = false
+                                onOpenImport()
+                            },
+                        )
                         DropdownMenuItem(
                             text = { Text("Master-Passwort ändern") },
                             onClick = {

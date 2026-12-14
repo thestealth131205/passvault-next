@@ -8,6 +8,15 @@ import {
     saveCredentials,
     type ServerCredentials,
 } from '@/shared/settings'
+import type {
+    AttachmentMetaDto,
+    BackgroundRequest,
+    BackgroundResponse,
+    DownloadedAttachment,
+    SessionStatusPayload,
+    VaultItemSummary,
+} from '@/shared/messages'
+import { parseImportCsv, type ImportRowResult } from '@/import/mapping'
 
 /**
  * Optionsseite: Nextcloud-Server-URL + Zugangsdaten (Benutzername + App-Passwort) konfigurieren,
@@ -40,6 +49,446 @@ function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 let banner: { kind: 'success' | 'error'; message: string } | null = null
+
+/**
+ * Tresor-Einträge, Anhänge (Abschnitt 7) und CSV-Import (Schritt 5) teilen sich mit Popup und
+ * Content-Script denselben Hintergrund-Service-Worker (`src/background/index.ts`) — er hält
+ * ausschließlich das entschlüsselte Schlüsselmaterial im Prozessspeicher (Abschnitt 11). Die
+ * Optionsseite fragt hier lediglich den bereits laufenden Sitzungszustand ab und nimmt dem Nutzer
+ * nie selbst das Master-Passwort ab (siehe Kommentar oben zur Server-Verbindung) — ist der Tresor
+ * noch gesperrt, zeigen beide neuen Abschnitte unten nur einen Hinweis, zuerst im Popup zu
+ * entsperren.
+ */
+let sessionStatus: SessionStatusPayload | null = null
+let vaultItems: VaultItemSummary[] = []
+let expandedItemId: string | null = null
+let attachmentsByItem = new Map<string, AttachmentMetaDto[]>()
+let itemsBusy = false
+
+interface ImportState {
+    fileName: string | null
+    parsed: ImportRowResult[]
+    skippedRows: number
+    importing: boolean
+    importedCount: number
+    failedRows: Array<{ rowIndex: number; message: string }>
+    done: boolean
+}
+
+let importState: ImportState = {
+    fileName: null,
+    parsed: [],
+    skippedRows: 0,
+    importing: false,
+    importedCount: 0,
+    failedRows: [],
+    done: false,
+}
+
+function sendToBackground<T>(request: BackgroundRequest): Promise<T> {
+    return new Promise((resolve, reject) => {
+        chrome.runtime.sendMessage(request, (response: BackgroundResponse<T> | undefined) => {
+            if (chrome.runtime.lastError) {
+                reject(new Error(chrome.runtime.lastError.message))
+                return
+            }
+            if (!response) {
+                reject(new Error('Keine Antwort vom Hintergrund-Service-Worker erhalten.'))
+                return
+            }
+            if (!response.ok) {
+                reject(new Error(response.message ?? response.error))
+                return
+            }
+            resolve(response.data)
+        })
+    })
+}
+
+async function refreshSessionStatus(): Promise<void> {
+    const settings = await loadSettings()
+    if (!settings.credentials) {
+        sessionStatus = null
+        vaultItems = []
+        return
+    }
+    try {
+        sessionStatus = await sendToBackground<SessionStatusPayload>({ type: 'GET_SESSION_STATUS' })
+        if (sessionStatus.status === 'unlocked') {
+            vaultItems = await sendToBackground<VaultItemSummary[]>({ type: 'LIST_ACTIVE_VAULT_ITEMS' })
+        } else {
+            vaultItems = []
+        }
+    } catch {
+        sessionStatus = null
+        vaultItems = []
+    }
+}
+
+async function loadAttachmentsFor(itemId: string): Promise<void> {
+    const attachments = await sendToBackground<AttachmentMetaDto[]>({ type: 'LOAD_ATTACHMENTS', itemId })
+    attachmentsByItem.set(itemId, attachments)
+}
+
+function formatBytes(size: number): string {
+    if (size < 1024) return `${size} B`
+    if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+    return `${(size / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function fileToBase64(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => {
+            const result = reader.result as string
+            // data:<mime>;base64,<payload> — nur der Payload-Teil wird weitergereicht.
+            const commaIndex = result.indexOf(',')
+            resolve(commaIndex !== -1 ? result.slice(commaIndex + 1) : result)
+        }
+        reader.onerror = () => reject(reader.error ?? new Error('Datei konnte nicht gelesen werden.'))
+        reader.readAsDataURL(file)
+    })
+}
+
+function base64ToBlob(dataBase64: string, mimeType: string): Blob {
+    const binary = atob(dataBase64)
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+    return new Blob([bytes], { type: mimeType || 'application/octet-stream' })
+}
+
+function triggerBrowserDownload(attachment: DownloadedAttachment): void {
+    const blob = base64ToBlob(attachment.dataBase64, attachment.mimeType)
+    const url = URL.createObjectURL(blob)
+    const link = el('a', { attrs: { href: url, download: attachment.fileName || 'anhang' } })
+    document.body.append(link)
+    link.click()
+    link.remove()
+    // Erst nach dem Klick widerrufen, damit der Browser die Blob-URL noch auflösen kann.
+    setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}
+
+function renderItemsAndAttachmentsSection(app: HTMLElement): void {
+    const section = el('section')
+    section.append(el('h2', { text: 'Tresor-Einträge & Anhänge' }))
+
+    if (!sessionStatus) {
+        section.append(
+            el('p', {
+                className: 'hint',
+                text: 'Keine Server-Verbindung konfiguriert — zuerst oben Server-URL und Zugangsdaten eintragen.',
+            }),
+        )
+        app.append(section)
+        return
+    }
+
+    if (sessionStatus.status !== 'unlocked') {
+        section.append(
+            el('p', {
+                className: 'hint',
+                text: 'Tresor ist gesperrt. Bitte zuerst im Erweiterungs-Popup mit dem Master-Passwort entsperren — Anhänge und Einträge lassen sich erst danach hier verwalten (das Master-Passwort wird in den Einstellungen bewusst nie abgefragt).',
+            }),
+        )
+        app.append(section)
+        return
+    }
+
+    if (vaultItems.length === 0) {
+        section.append(el('p', { className: 'hint', text: 'Dieser Tresor enthält noch keine Einträge.' }))
+        app.append(section)
+        return
+    }
+
+    const list = el('div', { className: 'item-attachment-list' })
+    for (const entry of vaultItems) {
+        const row = el('div', { className: 'item-attachment-row' })
+
+        const header = el('div', { className: 'item-attachment-header' })
+        header.append(
+            el('div', {
+                className: 'item-attachment-title',
+                text: `${entry.item.title || '(ohne Titel)'} — ${entry.item.username || '(ohne Benutzername)'}`,
+            }),
+        )
+        const toggleButton = el('button', {
+            className: 'secondary',
+            text: expandedItemId === entry.itemId ? 'Anhänge ausblenden' : 'Anhänge verwalten',
+        })
+        toggleButton.disabled = itemsBusy
+        toggleButton.addEventListener('click', async () => {
+            if (expandedItemId === entry.itemId) {
+                expandedItemId = null
+                await render()
+                return
+            }
+            expandedItemId = entry.itemId
+            itemsBusy = true
+            await render()
+            try {
+                await loadAttachmentsFor(entry.itemId)
+            } catch (error) {
+                banner = { kind: 'error', message: error instanceof Error ? error.message : String(error) }
+            } finally {
+                itemsBusy = false
+                await render()
+            }
+        })
+        header.append(toggleButton)
+        row.append(header)
+
+        if (expandedItemId === entry.itemId) {
+            row.append(renderAttachmentPanel(entry.itemId))
+        }
+
+        list.append(row)
+    }
+    section.append(list)
+    app.append(section)
+}
+
+function renderAttachmentPanel(itemId: string): HTMLElement {
+    const panel = el('div', { className: 'attachment-panel' })
+    const attachments = attachmentsByItem.get(itemId) ?? []
+
+    if (attachments.length === 0) {
+        panel.append(el('p', { className: 'hint', text: 'Noch keine Anhänge für diesen Eintrag.' }))
+    } else {
+        const table = el('div', { className: 'attachment-table' })
+        for (const attachment of attachments) {
+            const attachmentRow = el('div', { className: 'attachment-row' })
+            attachmentRow.append(
+                el('div', { className: 'attachment-size', text: formatBytes(attachment.size) }),
+            )
+            attachmentRow.append(
+                el('div', {
+                    className: 'attachment-meta',
+                    text: new Date(attachment.updatedAt * 1000).toLocaleString('de-DE'),
+                }),
+            )
+
+            const actions = el('div', { className: 'btn-row' })
+            const downloadButton = el('button', { className: 'secondary', text: 'Herunterladen' })
+            downloadButton.disabled = itemsBusy
+            downloadButton.addEventListener('click', async () => {
+                itemsBusy = true
+                await render()
+                try {
+                    const downloaded = await sendToBackground<DownloadedAttachment>({
+                        type: 'DOWNLOAD_ATTACHMENT',
+                        attachmentId: attachment.attachmentId,
+                        itemId,
+                    })
+                    triggerBrowserDownload(downloaded)
+                } catch (error) {
+                    banner = { kind: 'error', message: error instanceof Error ? error.message : String(error) }
+                } finally {
+                    itemsBusy = false
+                    await render()
+                }
+            })
+            actions.append(downloadButton)
+
+            const deleteButton = el('button', { className: 'secondary danger', text: 'Löschen' })
+            deleteButton.disabled = itemsBusy
+            deleteButton.addEventListener('click', async () => {
+                if (!window.confirm('Diesen Anhang wirklich unwiderruflich löschen?')) return
+                itemsBusy = true
+                await render()
+                try {
+                    await sendToBackground({ type: 'DELETE_ATTACHMENT', attachmentId: attachment.attachmentId, itemId })
+                    await loadAttachmentsFor(itemId)
+                } catch (error) {
+                    banner = { kind: 'error', message: error instanceof Error ? error.message : String(error) }
+                } finally {
+                    itemsBusy = false
+                    await render()
+                }
+            })
+            actions.append(deleteButton)
+            attachmentRow.append(actions)
+
+            table.append(attachmentRow)
+        }
+        panel.append(table)
+    }
+
+    const uploadField = el('div', { className: 'field' })
+    uploadField.append(el('label', { text: 'Neuen Anhang hochladen' }))
+    const fileInput = el('input', { attrs: { type: 'file' } })
+    fileInput.disabled = itemsBusy
+    fileInput.addEventListener('change', async () => {
+        const file = fileInput.files?.[0]
+        if (!file) return
+        itemsBusy = true
+        await render()
+        try {
+            const dataBase64 = await fileToBase64(file)
+            await sendToBackground({
+                type: 'UPLOAD_ATTACHMENT',
+                itemId,
+                fileName: file.name,
+                mimeType: file.type || 'application/octet-stream',
+                dataBase64,
+            })
+            await loadAttachmentsFor(itemId)
+            banner = { kind: 'success', message: `Anhang „${file.name}" hochgeladen.` }
+        } catch (error) {
+            banner = { kind: 'error', message: error instanceof Error ? error.message : String(error) }
+        } finally {
+            itemsBusy = false
+            await render()
+        }
+    })
+    uploadField.append(fileInput)
+    uploadField.append(
+        el('div', {
+            className: 'hint',
+            text: 'Der Anhang wird vor dem Hochladen vollständig im Browser mit dem Vault Key des aktiven Tresors verschlüsselt (Abschnitt 7) — der Server sieht nur den fertigen Envelope.',
+        }),
+    )
+    panel.append(uploadField)
+
+    return panel
+}
+
+function renderImportSection(app: HTMLElement): void {
+    const section = el('section')
+    section.append(el('h2', { text: 'CSV-Import' }))
+
+    if (!sessionStatus || sessionStatus.status !== 'unlocked') {
+        section.append(
+            el('p', {
+                className: 'hint',
+                text: 'Import ist erst nach dem Entsperren des Tresors im Popup möglich.',
+            }),
+        )
+        app.append(section)
+        return
+    }
+
+    section.append(
+        el('p', {
+            className: 'intro',
+            text: 'Generischer CSV-Import (Chrome-, Bitwarden- und 1Password-Exporte sowie generische CSVs) — erkennt die Spalten title/name, username/login_username/user, password/login_password, url/login_uri/website und notes/note/extra automatisch (Groß-/Kleinschreibung egal). Es wird kein neues npm-Paket dafür verwendet, der Parser ist Teil dieser Erweiterung.',
+        }),
+    )
+
+    const fileField = el('div', { className: 'field' })
+    fileField.append(el('label', { text: 'CSV-Datei auswählen' }))
+    const fileInput = el('input', { attrs: { type: 'file', accept: '.csv,text/csv' } })
+    fileInput.disabled = importState.importing
+    fileInput.addEventListener('change', async () => {
+        const file = fileInput.files?.[0]
+        if (!file) return
+        const text = await file.text()
+        const result = parseImportCsv(text)
+        importState = {
+            fileName: file.name,
+            parsed: result.items,
+            skippedRows: result.skippedRows,
+            importing: false,
+            importedCount: 0,
+            failedRows: [],
+            done: false,
+        }
+        await render()
+    })
+    fileField.append(fileInput)
+    section.append(fileField)
+
+    if (importState.fileName) {
+        section.append(
+            el('p', {
+                className: 'hint',
+                text: `„${importState.fileName}": ${importState.parsed.length} erkannte Einträge, ${importState.skippedRows} übersprungene Zeile(n) ohne Titel.`,
+            }),
+        )
+
+        if (importState.parsed.length > 0 && !importState.done) {
+            const preview = el('div', { className: 'import-preview' })
+            const header = el('div', { className: 'import-preview-row import-preview-header' })
+            header.append(el('div', { text: 'Titel' }))
+            header.append(el('div', { text: 'Benutzername' }))
+            header.append(el('div', { text: 'URL' }))
+            preview.append(header)
+
+            for (const row of importState.parsed.slice(0, 50)) {
+                const previewRow = el('div', { className: 'import-preview-row' })
+                previewRow.append(el('div', { text: row.item.title }))
+                previewRow.append(el('div', { text: row.item.username }))
+                previewRow.append(el('div', { text: row.item.url }))
+                preview.append(previewRow)
+            }
+            if (importState.parsed.length > 50) {
+                preview.append(
+                    el('div', { className: 'hint', text: `… und ${importState.parsed.length - 50} weitere.` }),
+                )
+            }
+            section.append(preview)
+
+            const confirmButton = el('button', {
+                text: importState.importing
+                    ? 'Importiere…'
+                    : `${importState.parsed.length} Einträge jetzt importieren`,
+            })
+            confirmButton.disabled = importState.importing
+            confirmButton.addEventListener('click', async () => {
+                importState.importing = true
+                importState.importedCount = 0
+                importState.failedRows = []
+                await render()
+
+                for (const row of importState.parsed) {
+                    try {
+                        await sendToBackground({ type: 'CREATE_ITEM', item: row.item })
+                        importState.importedCount++
+                    } catch (error) {
+                        importState.failedRows.push({
+                            rowIndex: row.rowIndex,
+                            message: error instanceof Error ? error.message : String(error),
+                        })
+                    }
+                }
+
+                importState.importing = false
+                importState.done = true
+                await refreshSessionStatus()
+                await render()
+            })
+            section.append(confirmButton)
+        }
+
+        if (importState.done) {
+            section.append(
+                el('div', {
+                    className: `status-banner ${importState.failedRows.length === 0 ? 'success' : 'error'}`,
+                    text: `${importState.importedCount} von ${importState.parsed.length} Einträgen erfolgreich importiert.${
+                        importState.failedRows.length > 0
+                            ? ` ${importState.failedRows.length} fehlgeschlagen (z. B. Zeile ${importState.failedRows[0]?.rowIndex}: ${importState.failedRows[0]?.message}).`
+                            : ''
+                    }`,
+                }),
+            )
+            const resetButton = el('button', { className: 'secondary', text: 'Neuen Import starten' })
+            resetButton.addEventListener('click', async () => {
+                importState = {
+                    fileName: null,
+                    parsed: [],
+                    skippedRows: 0,
+                    importing: false,
+                    importedCount: 0,
+                    failedRows: [],
+                    done: false,
+                }
+                await render()
+            })
+            section.append(resetButton)
+        }
+    }
+
+    app.append(section)
+}
 
 async function render(): Promise<void> {
     if (!app) return
@@ -184,6 +633,13 @@ async function render(): Promise<void> {
         }),
     )
     app.append(passkeySection)
+
+    // --- Tresor-Einträge & Anhänge --------------------------------------------
+    await refreshSessionStatus()
+    renderItemsAndAttachmentsSection(app)
+
+    // --- CSV-Import ------------------------------------------------------------
+    renderImportSection(app)
 }
 
 void render()

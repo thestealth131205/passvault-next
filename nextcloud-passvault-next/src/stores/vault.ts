@@ -1,10 +1,20 @@
 import { defineStore } from 'pinia'
+import * as attachmentApi from '../api/attachmentApi'
 import * as itemApi from '../api/itemApi'
 import { ApiError } from '../api/httpClient'
 import * as vaultApi from '../api/vaultApi'
-import type { ItemDto, VaultDto } from '../api/types'
-import { buildNewVault, decryptItem, encryptItem, rotateVaultKey } from '../crypto/keyHierarchy'
-import type { ItemPlaintext } from '../crypto/constants'
+import type { AttachmentMetaDto, ItemDto, VaultDto } from '../api/types'
+import {
+    buildNewVault,
+    decryptAttachment,
+    decryptItem,
+    encryptAttachment,
+    encryptItem,
+    rotateVaultKey,
+} from '../crypto/keyHierarchy'
+import type { AttachmentPlaintext, ItemPlaintext } from '../crypto/constants'
+import { ATTACHMENT_SCHEMA_VERSION } from '../crypto/constants'
+import { base64ToBytes, bytesToBase64 } from '../crypto/encoding'
 import { useSessionStore } from './session'
 
 interface VaultState {
@@ -12,6 +22,7 @@ interface VaultState {
     activeVaultId: string | null
     itemsByVault: Record<string, ItemDto[]>
     decryptedItems: Record<string, ItemPlaintext>
+    attachmentsByItem: Record<string, AttachmentMetaDto[]>
     loading: boolean
     errorMessage: string
 }
@@ -28,6 +39,7 @@ export const useVaultStore = defineStore('vault', {
         activeVaultId: null,
         itemsByVault: {},
         decryptedItems: {},
+        attachmentsByItem: {},
         loading: false,
         errorMessage: '',
     }),
@@ -137,7 +149,61 @@ export const useVaultStore = defineStore('vault', {
             const vaultId = this.requireActiveVaultId()
             await itemApi.deleteItem(itemId)
             delete this.decryptedItems[itemId]
+            delete this.attachmentsByItem[itemId]
             this.itemsByVault[vaultId] = (this.itemsByVault[vaultId] ?? []).filter((i) => i.itemId !== itemId)
+        },
+
+        async loadAttachments(itemId: string): Promise<void> {
+            const response = await attachmentApi.listAttachments(itemId)
+            this.attachmentsByItem[itemId] = response.attachments
+        },
+
+        /**
+         * Verschlüsselt eine lokale Datei mit dem aktiven VK und lädt sie als neuen Anhang hoch
+         * (Abschnitt 7). Nutzt denselben `vk_rotation_required`-Retry wie Item-Schreibvorgänge,
+         * da Anhänge ebenfalls gegen `VK_ENCRYPTION_LIMIT` zählen.
+         */
+        async uploadAttachment(itemId: string, file: File): Promise<void> {
+            const vaultId = this.requireActiveVaultId()
+            const attachmentId = crypto.randomUUID()
+            const data = new Uint8Array(await file.arrayBuffer()) as Uint8Array<ArrayBuffer>
+
+            const plaintext: AttachmentPlaintext = {
+                schemaVersion: ATTACHMENT_SCHEMA_VERSION,
+                fileName: file.name,
+                mimeType: file.type || 'application/octet-stream',
+                data: bytesToBase64(data),
+            }
+
+            await this.writeWithRotationRetry(vaultId, async (currentVk) => {
+                const blob = await encryptAttachment(currentVk, vaultId, itemId, attachmentId, plaintext)
+                await attachmentApi.createAttachment(itemId, attachmentId, blob)
+            })
+
+            await this.loadAttachments(itemId)
+        },
+
+        /** Lädt einen Anhang herunter und entschlüsselt ihn zu einer herunterladbaren Datei. */
+        async downloadAttachment(attachmentId: string, itemId: string): Promise<{ fileName: string; mimeType: string; bytes: Uint8Array<ArrayBuffer> }> {
+            const session = useSessionStore()
+            const vaultId = this.requireActiveVaultId()
+            const vk = this.requireVaultKey(session, vaultId)
+
+            const dto = await attachmentApi.getAttachment(attachmentId)
+            const plaintext = await decryptAttachment(vk, vaultId, itemId, attachmentId, dto.blob)
+
+            return {
+                fileName: plaintext.fileName,
+                mimeType: plaintext.mimeType,
+                bytes: base64ToBytes(plaintext.data),
+            }
+        },
+
+        async deleteAttachment(attachmentId: string, itemId: string): Promise<void> {
+            await attachmentApi.deleteAttachment(attachmentId)
+            this.attachmentsByItem[itemId] = (this.attachmentsByItem[itemId] ?? []).filter(
+                (a) => a.attachmentId !== attachmentId,
+            )
         },
 
         /**
@@ -171,14 +237,24 @@ export const useVaultStore = defineStore('vault', {
             const oldVk = this.requireVaultKey(session, vaultId)
             const existingItems = this.itemsByVault[vaultId] ?? []
 
+            const existingAttachments: Array<{ attachmentId: string; itemId: string; blob: string }> = []
+            for (const item of existingItems) {
+                const metas = (await attachmentApi.listAttachments(item.itemId)).attachments
+                for (const meta of metas) {
+                    const dto = await attachmentApi.getAttachment(meta.attachmentId)
+                    existingAttachments.push({ attachmentId: meta.attachmentId, itemId: item.itemId, blob: dto.blob })
+                }
+            }
+
             const rotation = await rotateVaultKey(
                 session.ask,
                 vaultId,
                 oldVk,
                 existingItems.map((item) => ({ itemId: item.itemId, blob: item.blob })),
+                existingAttachments,
             )
 
-            await vaultApi.rotateVaultKey(vaultId, rotation.newVkBlob, rotation.items)
+            await vaultApi.rotateVaultKey(vaultId, rotation.newVkBlob, rotation.items, rotation.attachments)
             session.registerVaultKey(vaultId, rotation.newVk)
             await this.selectVault(vaultId)
         },

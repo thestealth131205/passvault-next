@@ -17,6 +17,7 @@ export function rotateVaultKey(
     vaultId: string,
     newVkBlob: string,
     items: Array<{ itemId: string; blob: string }>,
+    attachments: Array<{ attachmentId: string; blob: string }>,
 ): Promise<{ rotated: true; vaultId: string; encCount: number }> {
-    return apiPost(`/vaults/${encodeURIComponent(vaultId)}/rotate-key`, { newVkBlob, items })
+    return apiPost(`/vaults/${encodeURIComponent(vaultId)}/rotate-key`, { newVkBlob, items, attachments })
 }

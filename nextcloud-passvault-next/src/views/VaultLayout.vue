@@ -23,9 +23,14 @@
         <main class="passvault-main">
             <div class="passvault-main__header">
                 <h2>Einträge</h2>
-                <NcButton variant="primary" :disabled="!vaultStore.activeVaultId" @click="onNewItem">
-                    Neuer Eintrag
-                </NcButton>
+                <div class="passvault-main__header-actions">
+                    <NcButton variant="secondary" :disabled="!vaultStore.activeVaultId" @click="importOpen = true">
+                        Importieren
+                    </NcButton>
+                    <NcButton variant="primary" :disabled="!vaultStore.activeVaultId" @click="onNewItem">
+                        Neuer Eintrag
+                    </NcButton>
+                </div>
             </div>
 
             <p v-if="vaultStore.loading">Lade …</p>
@@ -48,11 +53,14 @@
             v-if="editorOpen"
             :initial="editorInitial"
             :saving="editorSaving"
+            :item-id="editingItemId"
             @close="editorOpen = false"
             @save="onSaveItem"
         />
 
         <ChangePasswordDialog v-if="changePasswordOpen" @close="changePasswordOpen = false" />
+
+        <ImportDialog v-if="importOpen" @close="importOpen = false" />
     </div>
 </template>
 
@@ -60,6 +68,7 @@
 import { computed, ref } from 'vue'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import ChangePasswordDialog from '../components/ChangePasswordDialog.vue'
+import ImportDialog from '../components/ImportDialog.vue'
 import ItemCard from '../components/ItemCard.vue'
 import ItemEditorDialog from '../components/ItemEditorDialog.vue'
 import type { ItemPlaintext } from '../crypto/constants'
@@ -71,6 +80,7 @@ const vaultStore = useVaultStore()
 
 const errorMessage = ref('')
 const changePasswordOpen = ref(false)
+const importOpen = ref(false)
 const editorOpen = ref(false)
 const editorSaving = ref(false)
 const editorInitial = ref<ItemPlaintext | null>(null)
@@ -211,6 +221,11 @@ async function onDeleteItem(itemId: string): Promise<void> {
 
 .passvault-main__empty {
     color: var(--color-text-maxcontrast);
+}
+
+.passvault-main__header-actions {
+    display: flex;
+    gap: 8px;
 }
 
 .passvault-item-list {

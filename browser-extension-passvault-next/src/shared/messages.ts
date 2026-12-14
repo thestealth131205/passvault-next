@@ -1,4 +1,5 @@
 import type { ItemPlaintext } from '@/crypto/constants'
+import type { AttachmentMetaDto } from '@/api/types'
 
 /**
  * `chrome.runtime`-Messaging-Vertrag zwischen Popup, Options-Seite, Content-Scripts und dem
@@ -45,6 +46,10 @@ export type BackgroundRequest =
     | { type: 'RECORD_SUBMITTED_CREDENTIALS'; hostname: string; username: string; password: string }
     | { type: 'STASH_PENDING_SAVE'; pending: PendingSaveCredentials }
     | { type: 'TAKE_PENDING_SAVE' }
+    | { type: 'LOAD_ATTACHMENTS'; itemId: string }
+    | { type: 'UPLOAD_ATTACHMENT'; itemId: string; fileName: string; mimeType: string; dataBase64: string }
+    | { type: 'DOWNLOAD_ATTACHMENT'; attachmentId: string; itemId: string }
+    | { type: 'DELETE_ATTACHMENT'; attachmentId: string; itemId: string }
 
 /** Generische Response-Hülle: entweder Erfolg mit Daten, oder ein maschinenlesbarer Fehler-Code. */
 export type BackgroundResponse<T = unknown> =
@@ -71,4 +76,18 @@ export interface PendingSaveCredentials {
  * Seite einfüllt.
  */
 export type ContentScriptRequest = { type: 'FILL_ITEM'; item: VaultItemSummary }
+
+/**
+ * Antwort auf `DOWNLOAD_ATTACHMENT`: entschlüsselter Klartext des Anhangs (Abschnitt 7) — `data`
+ * bleibt hier bewusst Base64-kodiert (Transport über `chrome.runtime`-Messaging, gleiches Muster
+ * wie alle anderen Blob-Felder), die aufrufende Seite (Optionsseite) dekodiert es erst unmittelbar
+ * vor dem Erzeugen des Download-`Blob`.
+ */
+export interface DownloadedAttachment {
+    fileName: string
+    mimeType: string
+    dataBase64: string
+}
+
+export type { AttachmentMetaDto }
 

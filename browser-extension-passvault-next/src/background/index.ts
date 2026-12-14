@@ -5,9 +5,11 @@ import { emptyItemPlaintext, type ItemPlaintext } from '@/crypto/constants'
 import { extractHostname, hostsMatch } from '@/shared/domain'
 import { loadSettings, onSettingsChanged, type ExtensionSettings } from '@/shared/settings'
 import type {
+    AttachmentMetaDto,
     BackgroundBroadcast,
     BackgroundRequest,
     BackgroundResponse,
+    DownloadedAttachment,
     PendingSaveCredentials,
     VaultItemSummary,
 } from '@/shared/messages'
@@ -175,6 +177,20 @@ async function handleRequest(request: BackgroundRequest, tabId: number | null): 
 
         case 'GENERATE_PASSWORD':
             return { password: generatePassword(DEFAULT_PASSWORD_OPTIONS) }
+
+        case 'LOAD_ATTACHMENTS':
+            return (await session.loadAttachments(request.itemId)) satisfies AttachmentMetaDto[]
+
+        case 'UPLOAD_ATTACHMENT':
+            await session.uploadAttachment(request.itemId, request.fileName, request.mimeType, request.dataBase64)
+            return { uploaded: true }
+
+        case 'DOWNLOAD_ATTACHMENT':
+            return (await session.downloadAttachment(request.attachmentId, request.itemId)) satisfies DownloadedAttachment
+
+        case 'DELETE_ATTACHMENT':
+            await session.deleteAttachment(request.attachmentId, request.itemId)
+            return { deleted: true }
 
         case 'RECORD_SUBMITTED_CREDENTIALS': {
             // Vom Content-Script nach einem bestätigten "Passwort speichern?"-Prompt gesendet

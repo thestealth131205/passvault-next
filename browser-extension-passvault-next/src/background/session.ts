@@ -1,13 +1,15 @@
 import { PassVaultApiClient } from '@/api/client'
 import { ApiException } from '@/api/errors'
-import type { ItemDto, VaultDto } from '@/api/types'
-import type { ItemPlaintext } from '@/crypto/constants'
+import type { AttachmentMetaDto, ItemDto, VaultDto } from '@/api/types'
+import { ATTACHMENT_SCHEMA_VERSION, type AttachmentPlaintext, type ItemPlaintext } from '@/crypto/constants'
 import {
     buildNewVault,
     buildPasswordChange,
     buildRegistration,
+    decryptAttachment,
     decryptItem,
     deriveLoginKeys,
+    encryptAttachment,
     encryptItem,
     rotateVaultKey,
     unwrapAccountAndVaultKeys,
@@ -18,7 +20,7 @@ import { base64ToBytes, bytesToBase64 } from '@/crypto/encoding'
 import { wipe } from '@/crypto/memory'
 import { randomId } from '@/crypto/random'
 import type { ServerCredentials } from '@/shared/settings'
-import type { SessionStatus, SessionStatusPayload } from '@/shared/messages'
+import type { DownloadedAttachment, SessionStatus, SessionStatusPayload } from '@/shared/messages'
 
 /**
  * Hält den gesamten PassVault-Sitzungszustand inklusive des nach Entsperren entschlüsselten
@@ -47,6 +49,7 @@ interface SessionData {
     activeVaultId: string | null
     itemsByVault: Map<string, ItemDto[]>
     decryptedItems: Map<string, ItemPlaintext>
+    attachmentsByItem: Map<string, AttachmentMetaDto[]>
     errorMessage: string | null
 }
 
@@ -62,6 +65,7 @@ function freshSessionData(): SessionData {
         activeVaultId: null,
         itemsByVault: new Map(),
         decryptedItems: new Map(),
+        attachmentsByItem: new Map(),
         errorMessage: null,
     }
 }
@@ -175,6 +179,7 @@ export class Session {
         this.data.vaultKeys = new Map()
         this.data.itemsByVault = new Map()
         this.data.decryptedItems = new Map()
+        this.data.attachmentsByItem = new Map()
         this.data.activeVaultId = null
         this.data.status = 'locked'
     }
@@ -321,6 +326,60 @@ export class Session {
         this.data.itemsByVault.set(vaultId, items.filter((i) => i.itemId !== itemId))
     }
 
+    /** Lädt die Metadaten (ohne `blob`) aller Anhänge eines Eintrags neu (Abschnitt 7). */
+    async loadAttachments(itemId: string): Promise<AttachmentMetaDto[]> {
+        const api = this.requireApi()
+        const response = await api.listAttachments(itemId)
+        this.data.attachmentsByItem.set(itemId, response.attachments)
+        return response.attachments
+    }
+
+    /** Liefert die zuletzt geladenen Anhang-Metadaten eines Eintrags aus dem Zwischenspeicher. */
+    listAttachments(itemId: string): AttachmentMetaDto[] {
+        return this.data.attachmentsByItem.get(itemId) ?? []
+    }
+
+    /**
+     * Verschlüsselt und lädt einen neuen Dateianhang hoch (Abschnitt 7). Nutzt denselben
+     * `vk_rotation_required`-Retry wie Item-Schreibvorgänge (`writeWithRotationRetry()`), da das
+     * Encryption-Limit pro VK Items und Anhänge gemeinsam zählt (Abschnitt 8).
+     */
+    async uploadAttachment(itemId: string, fileName: string, mimeType: string, dataBase64: string): Promise<void> {
+        const vaultId = this.requireActiveVaultId()
+        const attachmentId = randomId()
+        const plaintext: AttachmentPlaintext = {
+            schemaVersion: ATTACHMENT_SCHEMA_VERSION,
+            fileName,
+            mimeType,
+            data: dataBase64,
+        }
+
+        await this.writeWithRotationRetry(vaultId, async (vk) => {
+            const blob = await encryptAttachment(vk, vaultId, itemId, attachmentId, plaintext)
+            const api = this.requireApi()
+            await api.createAttachment(itemId, { attachmentId, blob: bytesToBase64(blob) })
+        })
+
+        await this.loadAttachments(itemId)
+    }
+
+    /** Lädt einen Anhang vom Server und entschlüsselt ihn (Abschnitt 7). */
+    async downloadAttachment(attachmentId: string, itemId: string): Promise<DownloadedAttachment> {
+        const api = this.requireApi()
+        const vaultId = this.requireActiveVaultId()
+        const vk = this.vaultKeyOrThrow(vaultId)
+        const dto = await api.getAttachment(attachmentId)
+        const plaintext = await decryptAttachment(vk, vaultId, itemId, attachmentId, base64ToBytes(dto.blob))
+        return { fileName: plaintext.fileName, mimeType: plaintext.mimeType, dataBase64: plaintext.data }
+    }
+
+    async deleteAttachment(attachmentId: string, itemId: string): Promise<void> {
+        const api = this.requireApi()
+        await api.deleteAttachment(attachmentId)
+        const remaining = (this.data.attachmentsByItem.get(itemId) ?? []).filter((a) => a.attachmentId !== attachmentId)
+        this.data.attachmentsByItem.set(itemId, remaining)
+    }
+
     /**
      * Führt einen Schreibvorgang aus; schlägt der Server mit `vk_rotation_required` fehl
      * (Abschnitt 8, VK-Encryption-Limit erreicht), wird zuerst [performVaultKeyRotation] für den
@@ -342,27 +401,47 @@ export class Session {
         }
     }
 
+    /**
+     * Sammelt vor der Rotation alle Anhänge aller Items dieses Tresors ein (Abschnitt 8) — der
+     * Server verlangt bei `rotate-key`, dass `attachments` exakt die vorhandene Anhang-Menge des
+     * Tresors widerspiegelt (`attachment_set_mismatch`), analog zu `items`.
+     */
     private async performVaultKeyRotation(vaultId: string): Promise<void> {
         const api = this.requireApi()
         const ask = this.askOrThrow()
         const oldVk = this.vaultKeyOrThrow(vaultId)
         const existingItems = this.data.itemsByVault.get(vaultId) ?? []
 
+        const existingAttachments: Array<{ attachmentId: string; itemId: string; blob: Uint8Array }> = []
+        for (const item of existingItems) {
+            const metas = await api.listAttachments(item.itemId)
+            for (const meta of metas.attachments) {
+                const dto = await api.getAttachment(meta.attachmentId)
+                existingAttachments.push({ attachmentId: meta.attachmentId, itemId: item.itemId, blob: base64ToBytes(dto.blob) })
+            }
+        }
+
         const rotation = await rotateVaultKey(
             ask,
             vaultId,
             oldVk,
             existingItems.map((item) => ({ itemId: item.itemId, blob: base64ToBytes(item.blob) })),
+            existingAttachments,
         )
 
         await api.rotateVaultKey(vaultId, {
             newVkBlob: bytesToBase64(rotation.newVkBlob),
             items: rotation.items.map((entry) => ({ itemId: entry.itemId, blob: bytesToBase64(entry.blob) })),
+            attachments: rotation.attachments.map((entry) => ({ attachmentId: entry.attachmentId, blob: bytesToBase64(entry.blob) })),
         })
 
         wipe(oldVk)
         this.data.vaultKeys.set(vaultId, rotation.newVk)
         await this.selectVault(vaultId)
+
+        for (const item of existingItems) {
+            await this.loadAttachments(item.itemId)
+        }
     }
 
     private async refreshActiveVaultMetadata(): Promise<void> {
