@@ -50,6 +50,11 @@ browser-extension-passvault-next/*.zip
 browser-extension-passvault-next/*.crx
 browser-extension-passvault-next/*.pem
 
+# ---- Lokale Projektdokumentation (nicht für GitHub) ----
+CLAUDE.md
+memory.md
+secrets-reference.md
+
 # ---- OS / Editor ----
 .DS_Store
 Thumbs.db
