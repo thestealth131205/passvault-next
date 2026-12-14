@@ -31,9 +31,7 @@ object ApiClient {
         val retrofit = Retrofit.Builder()
             .baseUrl(normalizedBaseUrl)
             .client(okHttpClient)
-            .addConverterFactory(
-                com.jakewharton.retrofit2.converter.kotlinx.serialization.create(json, contentType),
-            )
+            .addConverterFactory(JsonConverterFactorySupport.create(json, contentType))
             .build()
 
         return retrofit.create()
