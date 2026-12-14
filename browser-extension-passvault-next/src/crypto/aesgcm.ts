@@ -23,7 +23,7 @@ export class EnvelopeError extends Error {}
  * auslesbaren Rohschlüssel im JS-Kontext halten, sobald sie einmal als `CryptoKey` vorliegen).
  */
 async function importAesKey(keyBytes: Uint8Array): Promise<CryptoKey> {
-    return crypto.subtle.importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt'])
+    return crypto.subtle.importKey('raw', keyBytes as BufferSource, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt'])
 }
 
 /**
@@ -42,9 +42,9 @@ export async function encryptToEnvelope(
 
     const ciphertextAndTag = new Uint8Array(
         await crypto.subtle.encrypt(
-            { name: 'AES-GCM', iv: nonce, additionalData: aadBytes, tagLength: TAG_LENGTH * 8 },
+            { name: 'AES-GCM', iv: nonce as BufferSource, additionalData: aadBytes, tagLength: TAG_LENGTH * 8 },
             cryptoKey,
-            plaintext,
+            plaintext as BufferSource,
         ),
     )
 

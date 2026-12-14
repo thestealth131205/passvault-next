@@ -14,7 +14,7 @@ export async function hkdfExpand(
 ): Promise<Uint8Array> {
     const baseKey = await crypto.subtle.importKey(
         'raw',
-        inputKeyMaterial,
+        inputKeyMaterial as BufferSource,
         'HKDF',
         false,
         ['deriveBits'],
