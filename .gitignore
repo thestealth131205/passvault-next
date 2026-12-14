@@ -1,0 +1,59 @@
+# ---- Secrets / Env ----
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.keystore
+*.jks
+secrets/
+*secret*.json
+*.key
+!**/keys/.gitkeep
+
+# ---- PHP / Nextcloud ----
+nextcloud-passvault-next/vendor/
+nextcloud-passvault-next/composer.lock
+nextcloud-passvault-next/build/
+nextcloud-passvault-next/.phpunit.result.cache
+nextcloud-passvault-next/*.log
+
+# ---- Node / Vite (Nextcloud frontend + Browser Extension) ----
+node_modules/
+dist/
+dist-ssr/
+.vite/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.local
+.cache/
+
+# ---- Android / Gradle ----
+android-passvault-next/.gradle/
+android-passvault-next/build/
+android-passvault-next/*/build/
+android-passvault-next/local.properties
+android-passvault-next/.idea/
+android-passvault-next/*.iml
+android-passvault-next/captures/
+android-passvault-next/.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# ---- Browser Extension build output ----
+browser-extension-passvault-next/dist/
+browser-extension-passvault-next/*.zip
+browser-extension-passvault-next/*.crx
+browser-extension-passvault-next/*.pem
+
+# ---- OS / Editor ----
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*~
