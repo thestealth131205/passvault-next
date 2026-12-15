@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -81,7 +81,7 @@ private fun OverviewCategoryRow(
                 Text(text = label, style = MaterialTheme.typography.titleMedium)
                 Text(text = "$count Einträge", style = MaterialTheme.typography.bodyMedium)
             }
-            Icon(Icons.Filled.ChevronRight, contentDescription = null)
+            Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null)
         }
     }
 }
