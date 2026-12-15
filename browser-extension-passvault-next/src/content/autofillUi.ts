@@ -34,7 +34,7 @@ export function fillCredentials(
 export function attachAutofillIcon(
     usernameInput: HTMLInputElement | null,
     passwordInput: HTMLInputElement,
-    loadMatches: () => Promise<VaultItemSummary[]>,
+    loadMatches: () => Promise<{ matches: VaultItemSummary[]; lockedMatchExists: boolean }>,
 ): void {
     const anchor = usernameInput ?? passwordInput
     if (anchor.dataset.passvaultNextIconAttached === 'true') return
@@ -104,11 +104,13 @@ export function attachAutofillIcon(
         }
 
         dropdown.innerHTML = ''
-        const matches = await loadMatches()
+        const { matches, lockedMatchExists } = await loadMatches()
         if (matches.length === 0) {
             const empty = document.createElement('div')
             empty.className = 'empty'
-            empty.textContent = 'Keine passenden Einträge gefunden.'
+            empty.textContent = lockedMatchExists
+                ? 'Eintrag gefunden — PassVault Next zum Anzeigen entsperren.'
+                : 'Keine passenden Einträge gefunden.'
             dropdown.append(empty)
         } else {
             for (const match of matches) {

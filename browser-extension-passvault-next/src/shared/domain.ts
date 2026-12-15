@@ -27,6 +27,20 @@ function lastLabels(hostname: string, labelCount: number): string {
 }
 
 /**
+ * Liefert die (grob) registrable domain einer Item-URL, z. B. `login.example.com` -> `example.com`
+ * — für die optionale "Passwörter immer bereitstellen"-Funktion (Abschnitt 14 der
+ * Krypto-Spezifikation). Bewusst dieselbe konservative Zwei-Label-Heuristik wie `hostsMatch`
+ * (keine Public-Suffix-Liste), damit Speicherung und Matching konsistent bleiben. Liefert `null`
+ * bei leerer/ungültiger URL.
+ */
+export function extractRegistrableDomain(url: string): string | null {
+    const hostname = extractHostname(url)
+    if (!hostname) return null
+    const bare = hostname.replace(/^www\./, '')
+    return lastLabels(bare, 2)
+}
+
+/**
  * Prüft, ob ein gespeicherter Item-Host zum Host der aktuell geöffneten Seite passt: exakte
  * Übereinstimmung, `www.`-Präfix-Toleranz, oder übereinstimmende letzte zwei Labels (deckt
  * `login.example.com` vs. `example.com` ab), aber niemals eine Übereinstimmung bei nur einem

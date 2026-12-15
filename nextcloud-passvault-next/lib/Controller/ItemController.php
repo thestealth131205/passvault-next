@@ -69,6 +69,7 @@ class ItemController extends Controller {
                 'itemId' => $i->getItemId(),
                 'vaultId' => $i->getVaultId(),
                 'blob' => $i->getBlob(),
+                'plainUrl' => $i->getPlainUrl(),
                 'createdAt' => $i->getCreatedAt(),
                 'updatedAt' => $i->getUpdatedAt(),
             ],
@@ -79,14 +80,40 @@ class ItemController extends Controller {
     }
 
     /**
+     * Prüft, ob für eine Domain ein Eintrag existiert — ausschließlich anhand von `plainUrl`
+     * (Abschnitt 14), ohne den Blob zu laden. Dient der Browser-Erweiterung/Android dazu, auch im
+     * gesperrten Zustand ein echtes "Eintrag vorhanden" statt "keine Einträge" anzuzeigen, wenn
+     * der Nutzer "Passwörter immer bereitstellen" aktiviert hat. Liefert ausschließlich
+     * `itemId`/`vaultId`, niemals Titel/Benutzername/Passwort.
+     */
+    public function lookup(string $plainUrl = ''): JSONResponse {
+        $userId = $this->requireUserId();
+
+        if ($plainUrl === '') {
+            return new JSONResponse(['error' => 'invalid_request', 'message' => 'plainUrl fehlt'], Http::STATUS_BAD_REQUEST);
+        }
+
+        $matches = array_map(
+            static fn (Item $i): array => [
+                'itemId' => $i->getItemId(),
+                'vaultId' => $i->getVaultId(),
+            ],
+            $this->itemMapper->findByPlainUrlForUser($userId, $plainUrl)
+        );
+
+        return new JSONResponse(['matches' => $matches]);
+    }
+
+    /**
      * Legt einen neuen Tresor-Eintrag an. `blob` ist mit VK verschlüsselt,
      * AAD `"item|v1|<vaultId>|<itemId>"` (Abschnitt 7) — vom Client vor dem Aufruf gebildet, der
      * Server prüft die AAD-Bindung nicht selbst (das kann er nicht, ohne VK), sie ist allein für
      * die clientseitige Entschlüsselung relevant.
      *
-     * Erwarteter Request-Body: {"itemId": "<string>", "blob": "<base64 Envelope>"}
+     * Erwarteter Request-Body: {"itemId": "<string>", "blob": "<base64 Envelope>",
+     * "plainUrl": "<optional, nur bei aktivierter 'Passwörter immer bereitstellen'-Option>"}
      */
-    public function create(string $vaultId, string $itemId = '', string $blob = ''): JSONResponse {
+    public function create(string $vaultId, string $itemId = '', string $blob = '', string $plainUrl = ''): JSONResponse {
         $userId = $this->requireUserId();
 
         $vault = $this->findOwnedVault($vaultId, $userId);
@@ -96,6 +123,10 @@ class ItemController extends Controller {
 
         if ($itemId === '') {
             return new JSONResponse(['error' => 'invalid_request', 'message' => 'itemId fehlt'], Http::STATUS_BAD_REQUEST);
+        }
+
+        if ($plainUrl !== null && \strlen($plainUrl) > 255) {
+            return new JSONResponse(['error' => 'invalid_request', 'message' => 'plainUrl zu lang'], Http::STATUS_BAD_REQUEST);
         }
 
         try {
@@ -121,6 +152,7 @@ class ItemController extends Controller {
         $item->setVaultId($vaultId);
         $item->setEnvelopeVersion(\ord($blobRaw[0]));
         $item->setBlob(base64_encode($blobRaw));
+        $item->setPlainUrl($plainUrl !== '' ? $plainUrl : null);
         $item->setCreatedAt($now);
         $item->setUpdatedAt($now);
 
@@ -147,7 +179,7 @@ class ItemController extends Controller {
      *
      * Erwarteter Request-Body: {"blob": "<base64 Envelope>"}
      */
-    public function update(string $itemId, string $blob = ''): JSONResponse {
+    public function update(string $itemId, string $blob = '', string $plainUrl = ''): JSONResponse {
         $userId = $this->requireUserId();
 
         try {
@@ -159,6 +191,10 @@ class ItemController extends Controller {
         $vault = $this->findOwnedVault($item->getVaultId(), $userId);
         if ($vault === null) {
             return new JSONResponse(['error' => 'not_found'], Http::STATUS_NOT_FOUND);
+        }
+
+        if (\strlen($plainUrl) > 255) {
+            return new JSONResponse(['error' => 'invalid_request', 'message' => 'plainUrl zu lang'], Http::STATUS_BAD_REQUEST);
         }
 
         try {
@@ -174,6 +210,7 @@ class ItemController extends Controller {
         $now = $this->timeFactory->getTime();
         $item->setEnvelopeVersion(\ord($blobRaw[0]));
         $item->setBlob(base64_encode($blobRaw));
+        $item->setPlainUrl($plainUrl !== '' ? $plainUrl : null);
         $item->setUpdatedAt($now);
 
         $this->db->beginTransaction();

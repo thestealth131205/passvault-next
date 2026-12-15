@@ -4,6 +4,7 @@ import {
     MIN_AUTO_LOCK_MINUTES,
     clearCredentials,
     loadSettings,
+    saveAlwaysOfferPasswords,
     saveAutoLockMinutes,
     saveCredentials,
     type ServerCredentials,
@@ -617,6 +618,42 @@ async function render(): Promise<void> {
 
     lockSection.append(lockForm)
     app.append(lockSection)
+
+    // --- Passwörter immer bereitstellen (Abschnitt 14) ------------------------
+    const alwaysOfferSection = el('section')
+    alwaysOfferSection.append(el('h2', { text: 'Passwörter immer bereitstellen' }))
+    alwaysOfferSection.append(
+        el('p', {
+            text: 'Standardmäßig zeigt das PassVault-Symbol neben Anmeldefeldern erst nach dem Entsperren an, ob ein passender Eintrag existiert. Aktivierst du diese Option, erkennt die Erweiterung auch im gesperrten Zustand, ob ein Eintrag für die aktuelle Seite vorhanden ist ("Eintrag gefunden — entsperren" statt "keine Treffer") — das Passwort selbst bleibt weiterhin erst nach dem Entsperren sichtbar.',
+        }),
+    )
+    alwaysOfferSection.append(
+        el('div', {
+            className: 'doc-note',
+            text: 'Trade-off (docs/crypto-spec.md Abschnitt 14): Dazu speichert der Server zusätzlich die Domain jedes Eintrags unverschlüsselt (`plainUrl`) — niemals Titel, Benutzername, Passwort, Notizen oder TOTP-Secret. Wer Datenbankzugriff auf den Server hat, erfährt dadurch, für welche Domains du Einträge besitzt. Bleibt die Option deaktiviert, bleibt die URL wie bisher ausschließlich im verschlüsselten Blob.',
+        }),
+    )
+
+    const alwaysOfferField = el('div', { className: 'field field-checkbox' })
+    const alwaysOfferCheckbox = el('input', { attrs: { type: 'checkbox', id: 'always-offer-passwords' } }) as HTMLInputElement
+    alwaysOfferCheckbox.checked = settings.alwaysOfferPasswords
+    const alwaysOfferLabel = el('label', { text: 'Passwörter immer bereitstellen (Domain unverschlüsselt speichern)' })
+    alwaysOfferLabel.setAttribute('for', 'always-offer-passwords')
+    alwaysOfferField.append(alwaysOfferCheckbox, alwaysOfferLabel)
+    alwaysOfferSection.append(alwaysOfferField)
+
+    alwaysOfferCheckbox.addEventListener('change', async () => {
+        await saveAlwaysOfferPasswords(alwaysOfferCheckbox.checked)
+        banner = {
+            kind: 'success',
+            message: alwaysOfferCheckbox.checked
+                ? 'Aktiviert. Neu gespeicherte/geänderte Einträge spiegeln ihre Domain künftig unverschlüsselt.'
+                : 'Deaktiviert. Bereits gespeicherte Domains werden erst beim nächsten Speichern eines Eintrags wieder entfernt.',
+        }
+        await render()
+    })
+
+    app.append(alwaysOfferSection)
 
     // --- Passkeys (bewusst nicht implementiert) ------------------------------
     const passkeySection = el('section')

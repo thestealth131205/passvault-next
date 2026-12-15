@@ -301,14 +301,36 @@ export class Session {
         return result
     }
 
-    async createItem(item: ItemPlaintext): Promise<string> {
+    /**
+     * `plainUrl` wird nur gesendet, wenn der Aufrufer (background/index.ts) die
+     * "Passwörter immer bereitstellen"-Option (Abschnitt 14) aktiv weiß — die Session selbst kennt
+     * die Einstellung nicht, um Settings-Zugriff nicht in die Krypto-/API-Schicht zu ziehen.
+     */
+    /**
+     * Abschnitt 14 ("Passwörter immer bereitstellen"): prüft über `items/lookup`, ob für eine
+     * Domain ein Eintrag existiert — funktioniert unabhängig vom Sperrzustand, solange die
+     * Erweiterung gegenüber dem Server authentifiziert ist (`this.api` wird in `configure()`
+     * gesetzt, nicht erst beim Entsperren). Liefert niemals Iteminhalte, nur ob ein Treffer
+     * existiert.
+     */
+    async hasLockedMatchForDomain(plainUrl: string): Promise<boolean> {
+        if (!this.api || !plainUrl) return false
+        try {
+            const response = await this.api.lookupItemsByUrl(plainUrl)
+            return response.matches.length > 0
+        } catch {
+            return false
+        }
+    }
+
+    async createItem(item: ItemPlaintext, plainUrl = ''): Promise<string> {
         const vaultId = this.requireActiveVaultId()
         const itemId = randomId()
 
         await this.writeWithRotationRetry(vaultId, async (vk) => {
             const blob = await encryptItem(vk, vaultId, itemId, item)
             const api = this.requireApi()
-            await api.createItem(vaultId, { itemId, blob: bytesToBase64(blob) })
+            await api.createItem(vaultId, { itemId, blob: bytesToBase64(blob), plainUrl })
         })
 
         this.data.decryptedItems.set(itemId, item)
@@ -316,13 +338,13 @@ export class Session {
         return itemId
     }
 
-    async updateItem(itemId: string, item: ItemPlaintext): Promise<void> {
+    async updateItem(itemId: string, item: ItemPlaintext, plainUrl = ''): Promise<void> {
         const vaultId = this.requireActiveVaultId()
 
         await this.writeWithRotationRetry(vaultId, async (vk) => {
             const blob = await encryptItem(vk, vaultId, itemId, item)
             const api = this.requireApi()
-            await api.updateItem(itemId, { blob: bytesToBase64(blob) })
+            await api.updateItem(itemId, { blob: bytesToBase64(blob), plainUrl })
         })
 
         this.data.decryptedItems.set(itemId, item)

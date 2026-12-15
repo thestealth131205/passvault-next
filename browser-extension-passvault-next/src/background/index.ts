@@ -2,7 +2,7 @@ import { Session } from './session'
 import { ApiException } from '@/api/errors'
 import { generatePassword, DEFAULT_PASSWORD_OPTIONS } from '@/crypto/passwordGenerator'
 import { emptyItemPlaintext, type ItemPlaintext } from '@/crypto/constants'
-import { extractHostname, hostsMatch } from '@/shared/domain'
+import { extractHostname, extractRegistrableDomain, hostsMatch } from '@/shared/domain'
 import { loadSettings, onSettingsChanged, type ExtensionSettings } from '@/shared/settings'
 import { base64UrlToBytes } from '@/crypto/encoding'
 import { isValidRpIdForOrigin } from '@/shared/webauthnOrigin'
@@ -35,7 +35,12 @@ const TICK_ALARM_NAME = 'passvault-next-tick'
 const TICK_PERIOD_MINUTES = 0.5
 
 const session = new Session()
-let settings: ExtensionSettings = { credentials: null, autoLockMinutes: 5, deviceId: 'uninitialized' }
+let settings: ExtensionSettings = {
+    credentials: null,
+    autoLockMinutes: 5,
+    deviceId: 'uninitialized',
+    alwaysOfferPasswords: false,
+}
 let lastActivityAt = Date.now()
 
 /**
@@ -166,12 +171,24 @@ async function handleRequest(request: BackgroundRequest, tabId: number | null, o
             }) satisfies VaultItemSummary[]
         }
 
-        case 'CREATE_ITEM':
-            return { itemId: await session.createItem(request.item) }
+        case 'CHECK_LOCKED_MATCH_FOR_DOMAIN': {
+            // Abschnitt 14: Nur relevant, wenn der Tresor gesperrt ist (im entsperrten Zustand
+            // liefert FIND_ITEMS_FOR_DOMAIN bereits echte Treffer) und die Option aktiv ist.
+            if (session.isUnlocked || !settings.alwaysOfferPasswords) return { hasMatch: false }
+            const plainUrl = extractRegistrableDomain(request.hostname) ?? request.hostname
+            return { hasMatch: await session.hasLockedMatchForDomain(plainUrl) }
+        }
 
-        case 'UPDATE_ITEM':
-            await session.updateItem(request.itemId, request.item)
+        case 'CREATE_ITEM': {
+            const plainUrl = settings.alwaysOfferPasswords ? (extractRegistrableDomain(request.item.url) ?? '') : ''
+            return { itemId: await session.createItem(request.item, plainUrl) }
+        }
+
+        case 'UPDATE_ITEM': {
+            const plainUrl = settings.alwaysOfferPasswords ? (extractRegistrableDomain(request.item.url) ?? '') : ''
+            await session.updateItem(request.itemId, request.item, plainUrl)
             return { updated: true }
+        }
 
         case 'DELETE_ITEM':
             await session.deleteItem(request.itemId)
@@ -209,9 +226,11 @@ async function handleRequest(request: BackgroundRequest, tabId: number | null, o
                     )
                 })
 
+            const plainUrl = settings.alwaysOfferPasswords ? (extractRegistrableDomain(request.hostname) ?? '') : ''
+
             if (existing) {
                 const updated: ItemPlaintext = { ...existing.item, password: request.password }
-                await session.updateItem(existing.itemId, updated)
+                await session.updateItem(existing.itemId, updated, plainUrl)
                 return { itemId: existing.itemId, created: false }
             }
 
@@ -222,7 +241,7 @@ async function handleRequest(request: BackgroundRequest, tabId: number | null, o
                 password: request.password,
                 url: request.hostname,
             }
-            const itemId = await session.createItem(plaintext)
+            const itemId = await session.createItem(plaintext, plainUrl)
             return { itemId, created: true }
         }
 

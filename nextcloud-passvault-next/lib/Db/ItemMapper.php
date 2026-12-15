@@ -49,4 +49,23 @@ class ItemMapper extends QBMapper {
             ->where($qb->expr()->eq('vault_id', $qb->createNamedParameter($vaultId)));
         $qb->executeStatement();
     }
+
+    /**
+     * Sucht Einträge mit passender Domain über alle Tresore eines Nutzers hinweg, ausschließlich
+     * anhand des unverschlüsselten `plain_url`-Felds (Abschnitt 14) — für das Matching im
+     * gesperrten Zustand der Browser-Erweiterung/Android. Liefert nur Metadaten (itemId,
+     * vaultId), niemals den Blob.
+     *
+     * @return Item[]
+     */
+    public function findByPlainUrlForUser(string $userId, string $plainUrl): array {
+        $qb = $this->db->getQueryBuilder();
+        $qb->select('i.*')
+            ->from($this->getTableName(), 'i')
+            ->innerJoin('i', 'passvault_vaults', 'v', $qb->expr()->eq('i.vault_id', 'v.vault_id'))
+            ->where($qb->expr()->eq('v.user_id', $qb->createNamedParameter($userId)))
+            ->andWhere($qb->expr()->eq('i.plain_url', $qb->createNamedParameter($plainUrl)));
+
+        return $this->findEntities($qb);
+    }
 }

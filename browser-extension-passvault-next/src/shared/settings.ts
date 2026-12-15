@@ -26,6 +26,16 @@ export interface ExtensionSettings {
      * Schlüsselmaterial, daher unproblematisch hier neben den sonst unverschlüsselten Einstellungen).
      */
     deviceId: string
+    /**
+     * Abschnitt 14 der Krypto-Spezifikation ("Passwörter immer bereitstellen"): Standardmäßig
+     * `false` — solange deaktiviert, bleibt die URL jedes Eintrags ausschließlich im
+     * verschlüsselten Blob (Zero-Knowledge). Aktiviert man diese Option, sendet die Erweiterung
+     * bei jedem Speichern/Ändern eines Eintrags zusätzlich dessen Domain unverschlüsselt an den
+     * Server (`plainUrl`), damit auch im gesperrten Zustand ein echtes Domain-Matching
+     * (`items/lookup`) möglich ist. Bewusster, nutzergesteuerter Trade-off — siehe
+     * docs/crypto-spec.md Abschnitt 14.
+     */
+    alwaysOfferPasswords: boolean
 }
 
 const STORAGE_KEY = 'passvault_next_settings'
@@ -41,6 +51,7 @@ const DEFAULT_SETTINGS: ExtensionSettings = {
     credentials: null,
     autoLockMinutes: DEFAULT_AUTO_LOCK_MINUTES,
     deviceId: generateDeviceId(),
+    alwaysOfferPasswords: false,
 }
 
 export async function loadSettings(): Promise<ExtensionSettings> {
@@ -56,6 +67,7 @@ export async function loadSettings(): Promise<ExtensionSettings> {
             credentials: value.credentials ?? null,
             autoLockMinutes: value.autoLockMinutes ?? DEFAULT_AUTO_LOCK_MINUTES,
             deviceId: generateDeviceId(),
+            alwaysOfferPasswords: value.alwaysOfferPasswords ?? false,
         }
         await saveSettings(withDeviceId)
         return withDeviceId
@@ -64,6 +76,7 @@ export async function loadSettings(): Promise<ExtensionSettings> {
         credentials: value.credentials ?? null,
         autoLockMinutes: value.autoLockMinutes ?? DEFAULT_AUTO_LOCK_MINUTES,
         deviceId: value.deviceId,
+        alwaysOfferPasswords: value.alwaysOfferPasswords ?? false,
     }
 }
 
@@ -85,6 +98,11 @@ export async function saveAutoLockMinutes(minutes: number): Promise<void> {
     const clamped = Math.min(MAX_AUTO_LOCK_MINUTES, Math.max(MIN_AUTO_LOCK_MINUTES, Math.round(minutes)))
     const current = await loadSettings()
     await saveSettings({ ...current, autoLockMinutes: clamped })
+}
+
+export async function saveAlwaysOfferPasswords(enabled: boolean): Promise<void> {
+    const current = await loadSettings()
+    await saveSettings({ ...current, alwaysOfferPasswords: enabled })
 }
 
 /** Benachrichtigt über Änderungen (z. B. damit der Service Worker reagiert, falls Optionsseite speichert). */

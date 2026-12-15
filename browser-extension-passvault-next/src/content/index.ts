@@ -18,15 +18,29 @@ let lastDetectedForms: DetectedForm[] = []
  * Service-Worker, das Content-Script bekommt nur das Ergebnis für die aktuelle Domain.
  */
 
-async function loadMatchesForCurrentDomain(): Promise<VaultItemSummary[]> {
+/**
+ * Liefert die entschlüsselten Treffer für die aktuelle Domain sowie (Abschnitt 14, "Passwörter
+ * immer bereitstellen") einen Hinweis, ob trotz gesperrtem Tresor ein Treffer existiert — rein
+ * anhand der unverschlüsselten `plainUrl`, ohne jeden Inhalt. Das Dropdown zeigt dann "Eintrag
+ * gefunden — entsperren" statt pauschal "keine Treffer", sofern die Option aktiv ist.
+ */
+async function loadMatchesForCurrentDomain(): Promise<{ matches: VaultItemSummary[]; lockedMatchExists: boolean }> {
     try {
-        return await sendToBackground<VaultItemSummary[]>({
+        const matches = await sendToBackground<VaultItemSummary[]>({
             type: 'FIND_ITEMS_FOR_DOMAIN',
             hostname: window.location.hostname,
         })
+        if (matches.length > 0) {
+            return { matches, lockedMatchExists: false }
+        }
+        const { hasMatch } = await sendToBackground<{ hasMatch: boolean }>({
+            type: 'CHECK_LOCKED_MATCH_FOR_DOMAIN',
+            hostname: window.location.hostname,
+        })
+        return { matches: [], lockedMatchExists: hasMatch }
     } catch {
-        // Tresor gesperrt, kein Server konfiguriert, o. ä. — Autofill-Dropdown zeigt dann "keine Treffer".
-        return []
+        // Kein Server konfiguriert, o. ä. — Autofill-Dropdown zeigt dann "keine Treffer".
+        return { matches: [], lockedMatchExists: false }
     }
 }
 
@@ -98,7 +112,7 @@ async function showPendingSavePromptIfAny(): Promise<void> {
     if (!pending) return
     if (pending.hostname !== window.location.hostname) return
 
-    const matches = await loadMatchesForCurrentDomain()
+    const { matches } = await loadMatchesForCurrentDomain()
     const existing = matches.find((m) => m.item.username === pending!.username)
 
     showSavePrompt(pending.hostname, pending.username, existing !== undefined, (choice) => {

@@ -19,6 +19,7 @@ import type {
     DeletePasskeyResponse,
     DeleteVaultResponse,
     ItemListResponse,
+    ItemLookupResponse,
     LoginRequest,
     LoginResponse,
     PasskeyHeaderResponse,
@@ -108,6 +109,14 @@ export class PassVaultApiClient {
 
     deleteItem(itemId: string): Promise<DeleteItemResponse> {
         return this.request<DeleteItemResponse>('DELETE', `/items/${encodeURIComponent(itemId)}`)
+    }
+
+    /**
+     * Abschnitt 14: Domain-Matching über `plainUrl` ohne Blob — funktioniert unabhängig vom
+     * Tresor-Sperrzustand, solange die Erweiterung gegenüber dem Server authentifiziert ist.
+     */
+    lookupItemsByUrl(plainUrl: string): Promise<ItemLookupResponse> {
+        return this.request<ItemLookupResponse>('GET', `/items/lookup?plainUrl=${encodeURIComponent(plainUrl)}`)
     }
 
     listAttachments(itemId: string): Promise<AttachmentListResponse> {

@@ -112,6 +112,8 @@ export interface ItemDto {
     itemId: string
     vaultId: string
     blob: string
+    /** Abschnitt 14: nur gesetzt, wenn "Passwörter immer bereitstellen" beim Speichern aktiv war. */
+    plainUrl: string | null
     createdAt: number
     updatedAt: number
 }
@@ -123,6 +125,8 @@ export interface ItemListResponse {
 export interface CreateItemRequest {
     itemId: string
     blob: string
+    /** Abschnitt 14: leer lassen, wenn die Komfort-Funktion deaktiviert ist. */
+    plainUrl?: string
 }
 
 export interface CreateItemResponse {
@@ -132,6 +136,7 @@ export interface CreateItemResponse {
 
 export interface UpdateItemRequest {
     blob: string
+    plainUrl?: string
 }
 
 export interface UpdateItemResponse {
@@ -141,6 +146,16 @@ export interface UpdateItemResponse {
 
 export interface DeleteItemResponse {
     deleted: boolean
+}
+
+/** Treffer von `ItemController::lookup()` — nur IDs, niemals Blob/Inhalt (Abschnitt 14). */
+export interface ItemLookupMatch {
+    itemId: string
+    vaultId: string
+}
+
+export interface ItemLookupResponse {
+    matches: ItemLookupMatch[]
 }
 
 /**

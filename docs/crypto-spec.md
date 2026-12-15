@@ -528,3 +528,50 @@ AAD = UTF8("passkey-secret:v1|" + version + "|" + credential_id_b64u + "|" + rp_
   aber Details (Format des Recovery-Codes, UX) werden erst bei der Implementierung
   ausgearbeitet, nicht hier vorab spezifiziert, um keine Annahmen zu treffen, die später zur
   API nicht passen.
+
+## 14. Optionale Komfort-Funktion: "Passwörter immer bereitstellen"
+
+### 14.1 Problem
+
+Standardmäßig (Zero-Knowledge, Abschnitt 7) ist die URL eines Eintrags ausschließlich Teil des
+verschlüsselten `blob`. Ein Client im gesperrten Zustand (kein VK im Speicher) kann deshalb nicht
+erkennen, ob für die aktuell im Browser/auf dem Gerät geöffnete Seite überhaupt ein passender
+Eintrag existiert — er kann nur pauschal "gesperrt" anzeigen, nicht "1 Eintrag gefunden, zum
+Anzeigen entsperren".
+
+### 14.2 Trade-off & Opt-in
+
+Diese Funktion ist **standardmäßig deaktiviert** und muss pro Client (Vue-Einstellungen,
+Android-Einstellungen, Browser-Extension-Optionsseite) explizit aktiviert werden. Ist sie aktiv,
+spiegelt der Client bei jedem `create`/`update` eines Eintrags zusätzlich die **registrable
+domain** (z. B. `example.com`, nicht der volle Pfad/Query-String) unverschlüsselt in das neue
+Feld `plainUrl` (Server-Spalte `passvault_items.plain_url`, max. 255 Zeichen). Ist die Funktion
+deaktiviert, wird `plainUrl` leer gesendet (Server speichert `NULL`) — Felder, die mit
+aktivierter Funktion gesetzt wurden, bleiben beim Deaktivieren bestehen, bis der Eintrag erneut
+gespeichert wird (kein automatisches Rückwärts-Scrubbing bestehender `plain_url`-Werte).
+
+**Bewusst akzeptiertes Metadaten-Leck:** Der Server (bzw. jeder mit DB-Zugriff) erfährt dadurch,
+für welche Domains ein Nutzer Einträge besitzt — niemals Titel, Benutzername, Passwort, Notizen
+oder TOTP-Secret, die bleiben ausschließlich im verschlüsselten `blob`. Das Passwort selbst bleibt
+auch bei aktivierter Funktion erst nach Entsperren (Master-Passwort/Biometrie) sichtbar — die
+Funktion ändert nur, *ob ein Treffer existiert*, nie den Zugriff auf dessen Inhalt.
+
+### 14.3 API
+
+`GET /api/v1/items/lookup?plainUrl=<domain>` (`ItemController::lookup`) — nutzerweites Matching
+über alle Tresore hinweg anhand von `plain_url`, liefert ausschließlich `{itemId, vaultId}`-Paare,
+niemals den Blob. Gedacht für den gesperrten Zustand der Browser-Extension/Android: vor dem
+Entsperren prüfen, ob für die aktuelle Domain überhaupt ein Treffer existiert, um die passende
+UI-Meldung ("1 Eintrag gefunden" vs. "keine Einträge") zu zeigen.
+
+### 14.4 Client-Verhalten
+
+- **Browser-Extension**: Bei jedem Tab-Wechsel/Icon-Klick fragt der Background-Kontext (sofern
+  mit dem Server authentifiziert, unabhängig vom Tresor-Sperrzustand) `items/lookup` für die
+  aktuelle Domain ab. Gibt es Treffer, zeigt das Popup "1 Eintrag gefunden — zum Anzeigen
+  entsperren" statt "Keine Einträge vorhanden"; der eigentliche Inhalt bleibt erst nach Entsperren
+  abrufbar (normaler `item#index`/Blob-Fluss, unverändert).
+- **Android (Autofill-Service)**: analog — Domain-Matching gegen `plain_url` kann bereits vor
+  Biometrie-/Passwort-Entsperrung erfolgen, um dem System-Autofill mitzuteilen, dass ein Eintrag
+  existiert; der tatsächliche Zugangsdaten-Wert wird weiterhin erst nach Entsperren entschlüsselt
+  eingefügt.
