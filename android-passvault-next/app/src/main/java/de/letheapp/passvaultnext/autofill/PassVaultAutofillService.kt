@@ -53,7 +53,10 @@ class PassVaultAutofillService : AutofillService() {
         val vaultRepository = app.vaultRepository
 
         if (session == null || vaultRepository == null || session.state.value.status != SessionStatus.UNLOCKED) {
-            callback.onSuccess(buildUnlockRequiredResponse(fields))
+            val unlockResponse = buildUnlockRequiredResponse(fields) ?: buildSaveInfo(fields)?.let {
+                FillResponse.Builder().setSaveInfo(it).build()
+            }
+            callback.onSuccess(unlockResponse)
             return
         }
 
@@ -61,15 +64,22 @@ class PassVaultAutofillService : AutofillService() {
             matchesDomain(item, fields.domainOrPackage)
         }
 
+        val saveInfo = buildSaveInfo(fields)
+
         if (matchingItems.isEmpty()) {
+            if (saveInfo == null) {
+                callback.onSuccess(null)
+                return
+            }
             val emptyResponseBuilder = FillResponse.Builder()
-            buildSaveInfo(fields)?.let { emptyResponseBuilder.setSaveInfo(it) }
+            emptyResponseBuilder.setSaveInfo(saveInfo)
             callback.onSuccess(emptyResponseBuilder.build())
             return
         }
 
         val responseBuilder = FillResponse.Builder()
-        buildSaveInfo(fields)?.let { responseBuilder.setSaveInfo(it) }
+        saveInfo?.let { responseBuilder.setSaveInfo(it) }
+        var datasetCount = 0
         for (item in matchingItems) {
             val datasetBuilder = Dataset.Builder()
             var hasValue = false
@@ -91,7 +101,13 @@ class PassVaultAutofillService : AutofillService() {
 
             if (hasValue) {
                 responseBuilder.addDataset(datasetBuilder.build())
+                datasetCount++
             }
+        }
+
+        if (datasetCount == 0 && saveInfo == null) {
+            callback.onSuccess(null)
+            return
         }
 
         callback.onSuccess(responseBuilder.build())
@@ -152,7 +168,10 @@ class PassVaultAutofillService : AutofillService() {
         return haystack.isNotBlank() && (haystack.contains(needle) || needle.contains(haystack))
     }
 
-    private fun buildUnlockRequiredResponse(fields: AutofillFormFields): FillResponse {
+    private fun buildUnlockRequiredResponse(fields: AutofillFormFields): FillResponse? {
+        val authFieldIds = listOfNotNull(fields.usernameFieldId, fields.passwordFieldId).toTypedArray()
+        if (authFieldIds.isEmpty()) return null
+
         val unlockIntent = Intent(this, MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(
             this,
@@ -164,8 +183,6 @@ class PassVaultAutofillService : AutofillService() {
         val presentation = RemoteViews(packageName, android.R.layout.simple_list_item_1).apply {
             setTextViewText(android.R.id.text1, "PassVault Next entsperren")
         }
-
-        val authFieldIds = listOfNotNull(fields.usernameFieldId, fields.passwordFieldId).toTypedArray()
 
         val builder = FillResponse.Builder()
             .setAuthentication(authFieldIds, pendingIntent.intentSender, presentation)
