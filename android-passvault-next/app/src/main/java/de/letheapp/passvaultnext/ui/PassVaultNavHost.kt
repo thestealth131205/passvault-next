@@ -17,11 +17,13 @@ import de.letheapp.passvaultnext.data.BiometricUnlockManager
 import de.letheapp.passvaultnext.data.CredentialsStore
 import de.letheapp.passvaultnext.data.ExportFileWriter
 import de.letheapp.passvaultnext.data.SessionStatus
+import de.letheapp.passvaultnext.ui.screens.AddressListScreen
 import de.letheapp.passvaultnext.ui.screens.ChangePasswordScreen
 import de.letheapp.passvaultnext.ui.screens.ErrorScreen
 import de.letheapp.passvaultnext.ui.screens.ExportScreen
 import de.letheapp.passvaultnext.ui.screens.ImportScreen
 import de.letheapp.passvaultnext.ui.screens.ItemEditorScreen
+import de.letheapp.passvaultnext.ui.screens.OverviewScreen
 import de.letheapp.passvaultnext.ui.screens.RegisterScreen
 import de.letheapp.passvaultnext.ui.screens.ServerSetupScreen
 import de.letheapp.passvaultnext.ui.screens.UnlockScreen
@@ -30,6 +32,8 @@ import de.letheapp.passvaultnext.ui.screens.VaultListScreen
 private const val ROUTE_SERVER_SETUP = "server_setup"
 private const val ROUTE_REGISTER = "register"
 private const val ROUTE_UNLOCK = "unlock"
+private const val ROUTE_OVERVIEW = "overview"
+private const val ROUTE_ADDRESS_LIST = "address_list"
 private const val ROUTE_VAULT_LIST = "vault_list"
 private const val ROUTE_CHANGE_PASSWORD = "change_password"
 private const val ROUTE_ITEM_EDITOR = "item_editor/{itemId}"
@@ -132,9 +136,36 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                     }
                 },
                 onUnlocked = {
-                    navController.navigate(ROUTE_VAULT_LIST) { popUpTo(ROUTE_UNLOCK) { inclusive = true } }
+                    navController.navigate(ROUTE_OVERVIEW) { popUpTo(ROUTE_UNLOCK) { inclusive = true } }
                 },
             )
+        }
+
+        composable(ROUTE_OVERVIEW) {
+            val session = app.sessionManager
+            val vaultRepository = app.vaultRepository
+            if (session == null || vaultRepository == null) {
+                LaunchedEffect(Unit) { navController.navigate(ROUTE_SERVER_SETUP) { popUpTo(0) } }
+                return@composable
+            }
+
+            val vaultState by vaultRepository.state.collectAsState()
+            LaunchedEffect(Unit) { vaultRepository.loadVaults() }
+
+            OverviewScreen(
+                loginCount = vaultState.activeItems.size,
+                addressCount = 0,
+                onOpenLogins = { navController.navigate(ROUTE_VAULT_LIST) },
+                onOpenAddresses = { navController.navigate(ROUTE_ADDRESS_LIST) },
+                onLock = {
+                    session.lock()
+                    navController.navigate(ROUTE_UNLOCK) { popUpTo(0) }
+                },
+            )
+        }
+
+        composable(ROUTE_ADDRESS_LIST) {
+            AddressListScreen(onBack = { navController.popBackStack() })
         }
 
         composable(ROUTE_VAULT_LIST) {
@@ -159,7 +190,7 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                 onDeleteItem = { itemId -> vaultRepository.deleteItem(itemId) },
                 onLock = {
                     session.lock()
-                    navController.navigate(ROUTE_UNLOCK) { popUpTo(ROUTE_VAULT_LIST) { inclusive = true } }
+                    navController.navigate(ROUTE_UNLOCK) { popUpTo(0) }
                 },
                 onOpenChangePassword = { navController.navigate(ROUTE_CHANGE_PASSWORD) },
                 onOpenImport = { navController.navigate(ROUTE_IMPORT) },

@@ -9,6 +9,7 @@ import android.service.autofill.FillCallback
 import android.service.autofill.FillRequest
 import android.service.autofill.FillResponse
 import android.service.autofill.SaveCallback
+import android.service.autofill.SaveInfo
 import android.service.autofill.SaveRequest
 import android.view.autofill.AutofillValue
 import android.widget.RemoteViews
@@ -61,11 +62,14 @@ class PassVaultAutofillService : AutofillService() {
         }
 
         if (matchingItems.isEmpty()) {
-            callback.onSuccess(null)
+            val emptyResponseBuilder = FillResponse.Builder()
+            buildSaveInfo(fields)?.let { emptyResponseBuilder.setSaveInfo(it) }
+            callback.onSuccess(emptyResponseBuilder.build())
             return
         }
 
         val responseBuilder = FillResponse.Builder()
+        buildSaveInfo(fields)?.let { responseBuilder.setSaveInfo(it) }
         for (item in matchingItems) {
             val datasetBuilder = Dataset.Builder()
             var hasValue = false
@@ -163,8 +167,15 @@ class PassVaultAutofillService : AutofillService() {
 
         val authFieldIds = listOfNotNull(fields.usernameFieldId, fields.passwordFieldId).toTypedArray()
 
-        return FillResponse.Builder()
+        val builder = FillResponse.Builder()
             .setAuthentication(authFieldIds, pendingIntent.intentSender, presentation)
-            .build()
+        buildSaveInfo(fields)?.let { builder.setSaveInfo(it) }
+        return builder.build()
+    }
+
+    private fun buildSaveInfo(fields: AutofillFormFields): SaveInfo? {
+        val passwordId = fields.passwordFieldId ?: return null
+        val requiredIds = listOfNotNull(fields.usernameFieldId, passwordId).toTypedArray()
+        return SaveInfo.Builder(SaveInfo.SAVE_DATA_TYPE_PASSWORD, requiredIds).build()
     }
 }

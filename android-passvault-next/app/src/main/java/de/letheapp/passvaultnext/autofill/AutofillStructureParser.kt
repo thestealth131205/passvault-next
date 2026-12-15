@@ -46,7 +46,7 @@ object AutofillStructureParser {
                     isPasswordInputType(node.inputType)
                 val isUsernameField = hints?.any {
                     it == View.AUTOFILL_HINT_USERNAME || it == View.AUTOFILL_HINT_EMAIL_ADDRESS
-                } == true
+                } == true || (!isPasswordField && isLikelyUsernameField(node))
 
                 if (isPasswordField && passwordFieldId == null) {
                     passwordFieldId = node.autofillId
@@ -64,6 +64,45 @@ object AutofillStructureParser {
 
         return AutofillFormFields(usernameFieldId, passwordFieldId, domainOrPackage, filledUsername, filledPassword)
     }
+
+    /**
+     * Viele Login-Formulare (nativ wie Web) setzen keine expliziten `autofillHints` auf dem
+     * Benutzername-/E-Mail-Feld. Ohne diesen Fallback würde der Service dort nur das Passwortfeld
+     * erkennen und mangels zweitem Treffer gar kein Dataset anbieten. Die Heuristik prüft
+     * `inputType` (Text/E-Mail-Variante, keine Zahlen-/Passwort-Variante) kombiniert mit
+     * Schlüsselwörtern in Hint-Text, Ressourcen-ID oder HTML-`name`/`id`/`type`-Attributen.
+     */
+    private fun isLikelyUsernameField(node: AssistStructure.ViewNode): Boolean {
+        val inputClass = node.inputType and android.text.InputType.TYPE_MASK_CLASS
+        val variation = node.inputType and android.text.InputType.TYPE_MASK_VARIATION
+        val isEligibleClass = inputClass == android.text.InputType.TYPE_CLASS_TEXT &&
+            variation != android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD &&
+            variation != android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD &&
+            variation != android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        if (!isEligibleClass) return false
+
+        if (variation == android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+            variation == android.text.InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+        ) {
+            return true
+        }
+
+        val candidates = listOfNotNull(
+            node.hint?.toString(),
+            node.idEntry,
+            node.htmlInfo?.attributes?.firstOrNull { it.first == "name" }?.second,
+            node.htmlInfo?.attributes?.firstOrNull { it.first == "id" }?.second,
+            node.htmlInfo?.attributes?.firstOrNull { it.first == "type" }?.second,
+            node.htmlInfo?.attributes?.firstOrNull { it.first == "autocomplete" }?.second,
+        ).joinToString(" ") { it.toString() }.lowercase()
+
+        return USERNAME_KEYWORDS.any { candidates.contains(it) }
+    }
+
+    private val USERNAME_KEYWORDS = listOf(
+        "username", "user_name", "user-name", "userid", "user_id", "login", "anmelde",
+        "benutzer", "email", "e-mail", "mail", "account",
+    )
 
     private fun isPasswordInputType(inputType: Int): Boolean {
         val variation = inputType and android.text.InputType.TYPE_MASK_VARIATION
