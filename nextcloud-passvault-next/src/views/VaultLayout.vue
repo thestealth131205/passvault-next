@@ -39,14 +39,29 @@
                 </div>
             </div>
 
+            <div class="passvault-main__search">
+                <NcTextField
+                    :value="searchQuery"
+                    label="Suche nach URL oder Benutzername"
+                    placeholder="Suche nach URL oder Benutzername …"
+                    trailing-button-icon="close"
+                    :show-trailing-button="searchQuery.length > 0"
+                    @update:value="searchQuery = $event"
+                    @trailing-button-click="searchQuery = ''"
+                />
+            </div>
+
             <p v-if="vaultStore.loading" class="passvault-main__empty">Lade …</p>
             <p v-else-if="vaultStore.activeItems.length === 0" class="passvault-main__empty">
                 Dieser Tresor enthält noch keine Einträge.
             </p>
+            <p v-else-if="filteredItemEntries.length === 0" class="passvault-main__empty">
+                Keine Einträge gefunden.
+            </p>
 
             <div v-else class="passvault-item-list">
                 <ItemCard
-                    v-for="(entry, index) in activeItemEntries"
+                    v-for="entry in filteredItemEntries"
                     :key="entry.itemId"
                     :item="entry.item"
                     @edit="onEditItem(entry.itemId, entry.item)"
@@ -77,6 +92,7 @@ import NcAppNavigation from '@nextcloud/vue/components/NcAppNavigation'
 import NcAppNavigationItem from '@nextcloud/vue/components/NcAppNavigationItem'
 import NcButton from '@nextcloud/vue/components/NcButton'
 import NcContent from '@nextcloud/vue/components/NcContent'
+import NcTextField from '@nextcloud/vue/components/NcTextField'
 import ChangePasswordDialog from '../components/ChangePasswordDialog.vue'
 import ImportDialog from '../components/ImportDialog.vue'
 import ItemCard from '../components/ItemCard.vue'
@@ -89,6 +105,7 @@ const session = useSessionStore()
 const vaultStore = useVaultStore()
 
 const errorMessage = ref('')
+const searchQuery = ref('')
 const changePasswordOpen = ref(false)
 const importOpen = ref(false)
 const editorOpen = ref(false)
@@ -108,6 +125,19 @@ const activeItemEntries = computed(() => {
     return (vaultStore.itemsByVault[vaultId] ?? [])
         .map((dto) => ({ itemId: dto.itemId, item: vaultStore.decryptedItems[dto.itemId] }))
         .filter((entry): entry is { itemId: string; item: ItemPlaintext } => !!entry.item)
+})
+
+const filteredItemEntries = computed(() => {
+    const query = searchQuery.value.trim().toLowerCase()
+    if (!query) {
+        return activeItemEntries.value
+    }
+    return activeItemEntries.value.filter(
+        (entry) =>
+            entry.item.title.toLowerCase().includes(query) ||
+            entry.item.username.toLowerCase().includes(query) ||
+            entry.item.url.toLowerCase().includes(query),
+    )
 })
 
 function shortVaultLabel(vaultId: string): string {
@@ -192,6 +222,11 @@ async function onDeleteItem(itemId: string): Promise<void> {
     justify-content: space-between;
     align-items: center;
     padding: 16px 16px 0;
+}
+
+.passvault-main__search {
+    padding: 8px 16px 0;
+    max-width: 400px;
 }
 
 .passvault-main__empty {

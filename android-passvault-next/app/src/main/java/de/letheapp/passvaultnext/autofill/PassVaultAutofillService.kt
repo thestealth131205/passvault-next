@@ -2,17 +2,22 @@ package de.letheapp.passvaultnext.autofill
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Build
 import android.os.CancellationSignal
 import android.service.autofill.AutofillService
 import android.service.autofill.Dataset
 import android.service.autofill.FillCallback
 import android.service.autofill.FillRequest
 import android.service.autofill.FillResponse
+import android.service.autofill.InlinePresentation
 import android.service.autofill.SaveCallback
 import android.service.autofill.SaveInfo
 import android.service.autofill.SaveRequest
 import android.view.autofill.AutofillValue
 import android.widget.RemoteViews
+import android.widget.inline.InlinePresentationSpec
+import androidx.autofill.inline.UiVersions
+import androidx.autofill.inline.v1.InlineSuggestionUi
 import de.letheapp.passvaultnext.PassVaultApplication
 import de.letheapp.passvaultnext.crypto.ItemPlaintext
 import de.letheapp.passvaultnext.data.SessionStatus
@@ -48,12 +53,14 @@ class PassVaultAutofillService : AutofillService() {
             return
         }
 
+        val inlineSpec = inlinePresentationSpecOrNull(request)
+
         val app = PassVaultApplication.from(this)
         val session = app.sessionManager
         val vaultRepository = app.vaultRepository
 
         if (session == null || vaultRepository == null || session.state.value.status != SessionStatus.UNLOCKED) {
-            val unlockResponse = buildUnlockRequiredResponse(fields) ?: buildSaveInfo(fields)?.let {
+            val unlockResponse = buildUnlockRequiredResponse(fields, inlineSpec) ?: buildSaveInfo(fields)?.let {
                 FillResponse.Builder().setSaveInfo(it).build()
             }
             callback.onSuccess(unlockResponse)
@@ -83,6 +90,11 @@ class PassVaultAutofillService : AutofillService() {
         for (item in matchingItems) {
             val datasetBuilder = Dataset.Builder()
             var hasValue = false
+            val itemPendingIntent = openAppPendingIntent(item.hashCode())
+            val inlinePresentation = inlineSpec?.let {
+                buildInlinePresentation(it, item.username.ifBlank { item.title }, itemPendingIntent)
+            }
+            inlinePresentation?.let { datasetBuilder.setInlinePresentation(it) }
 
             fields.usernameFieldId?.let { id ->
                 val presentation = RemoteViews(packageName, android.R.layout.simple_list_item_1).apply {
@@ -168,17 +180,11 @@ class PassVaultAutofillService : AutofillService() {
         return haystack.isNotBlank() && (haystack.contains(needle) || needle.contains(haystack))
     }
 
-    private fun buildUnlockRequiredResponse(fields: AutofillFormFields): FillResponse? {
+    private fun buildUnlockRequiredResponse(fields: AutofillFormFields, inlineSpec: InlinePresentationSpec?): FillResponse? {
         val authFieldIds = listOfNotNull(fields.usernameFieldId, fields.passwordFieldId).toTypedArray()
         if (authFieldIds.isEmpty()) return null
 
-        val unlockIntent = Intent(this, MainActivity::class.java)
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            unlockIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+        val pendingIntent = openAppPendingIntent(0)
 
         val presentation = RemoteViews(packageName, android.R.layout.simple_list_item_1).apply {
             setTextViewText(android.R.id.text1, "PassVault Next entsperren")
@@ -186,6 +192,11 @@ class PassVaultAutofillService : AutofillService() {
 
         val builder = FillResponse.Builder()
             .setAuthentication(authFieldIds, pendingIntent.intentSender, presentation)
+        inlineSpec?.let { spec ->
+            buildInlinePresentation(spec, "PassVault Next entsperren", pendingIntent)?.let {
+                builder.setAuthentication(authFieldIds, pendingIntent.intentSender, presentation, it)
+            }
+        }
         buildSaveInfo(fields)?.let { builder.setSaveInfo(it) }
         return builder.build()
     }
@@ -194,5 +205,52 @@ class PassVaultAutofillService : AutofillService() {
         val passwordId = fields.passwordFieldId ?: return null
         val requiredIds = listOfNotNull(fields.usernameFieldId, passwordId).toTypedArray()
         return SaveInfo.Builder(SaveInfo.SAVE_DATA_TYPE_PASSWORD, requiredIds).build()
+    }
+
+    private fun openAppPendingIntent(requestCode: Int): PendingIntent {
+        val unlockIntent = Intent(this, MainActivity::class.java)
+        return PendingIntent.getActivity(
+            this,
+            requestCode,
+            unlockIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
+
+    /**
+     * Liefert die erste vom System vorgegebene [InlinePresentationSpec], sofern die anfragende
+     * Tastatur (z.B. DriftLock) Inline Autofill Suggestions unterstützt (API 30+). Respektiert
+     * bewusst nur die vom System übermittelten Style-/Size-Grenzen, statt eigene zu erfinden.
+     */
+    private fun inlinePresentationSpecOrNull(request: FillRequest): InlinePresentationSpec? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return request.inlineSuggestionsRequest?.inlinePresentationSpecs?.firstOrNull()
+    }
+
+    /**
+     * Baut einen Inline-Chip für die Tastatur-Vorschlagsleiste. Schlägt der Aufbau fehl (z.B.
+     * weil die Spec-Style nicht unterstützt wird), wird null zurückgegeben — der Aufrufer fällt
+     * dann auf das reine RemoteViews-Dataset zurück, statt den ganzen FillResponse zu verwerfen.
+     */
+    private fun buildInlinePresentation(
+        spec: InlinePresentationSpec,
+        title: String,
+        pendingIntent: PendingIntent,
+    ): InlinePresentation? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return try {
+            val style = spec.style
+            if (!UiVersions.getVersions(style).contains(UiVersions.INLINE_UI_VERSION_1)) {
+                return null
+            }
+            val content = InlineSuggestionUi.newContentBuilder(pendingIntent)
+                .setTitle(title)
+                .setStartIcon(android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_lock_lock))
+                .build()
+                .slice
+            InlinePresentation(content, spec, false)
+        } catch (e: Exception) {
+            null
+        }
     }
 }
