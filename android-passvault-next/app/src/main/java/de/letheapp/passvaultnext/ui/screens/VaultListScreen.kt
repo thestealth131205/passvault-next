@@ -24,6 +24,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,6 +65,19 @@ fun VaultListScreen(
     val scope = rememberCoroutineScope()
     var vaultMenuExpanded by remember { mutableStateOf(false) }
     var overflowMenuExpanded by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    val filteredItems = remember(items, searchQuery) {
+        val query = searchQuery.trim()
+        if (query.isEmpty()) {
+            items
+        } else {
+            items.filter { (_, item) ->
+                item.title.contains(query, ignoreCase = true) ||
+                    item.username.contains(query, ignoreCase = true) ||
+                    item.url.contains(query, ignoreCase = true)
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -134,22 +148,36 @@ fun VaultListScreen(
             }
         },
     ) { paddingValues ->
-        Box(modifier = Modifier.fillMaxSize().padding(paddingValues)) {
-            if (loading) {
-                CircularProgressIndicator(modifier = Modifier.padding(32.dp))
-            } else if (items.isEmpty()) {
-                Text(
-                    text = "Noch keine Einträge in diesem Tresor.",
-                    modifier = Modifier.padding(32.dp),
-                )
-            } else {
-                LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                    items(items, key = { it.first }) { (itemId, item) ->
-                        ItemRow(
-                            item = item,
-                            onClick = { onOpenItem(itemId) },
-                            onDelete = { scope.launch { onDeleteItem(itemId) } },
-                        )
+        Column(modifier = Modifier.fillMaxSize().padding(paddingValues)) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                label = { Text("Suche nach Titel, Benutzername oder URL") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (loading) {
+                    CircularProgressIndicator(modifier = Modifier.padding(32.dp))
+                } else if (items.isEmpty()) {
+                    Text(
+                        text = "Noch keine Einträge in diesem Tresor.",
+                        modifier = Modifier.padding(32.dp),
+                    )
+                } else if (filteredItems.isEmpty()) {
+                    Text(
+                        text = "Keine Einträge gefunden.",
+                        modifier = Modifier.padding(32.dp),
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                        items(filteredItems, key = { it.first }) { (itemId, item) ->
+                            ItemRow(
+                                item = item,
+                                onClick = { onOpenItem(itemId) },
+                                onDelete = { scope.launch { onDeleteItem(itemId) } },
+                            )
+                        }
                     }
                 }
             }
