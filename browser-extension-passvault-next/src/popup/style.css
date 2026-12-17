@@ -109,3 +109,23 @@ button {
 .spinner { text-align: center; padding: 40px 0; color: var(--text-muted); }
 
 a.link { color: var(--accent); cursor: pointer; font-size: 12px; }
+
+.new-item-menu { display: flex; flex-direction: column; gap: 6px; }
+.category-menu { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.category-menu[hidden] { display: none; }
+
+.category-filter { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.chip {
+    background: var(--bg-elevated);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 12px;
+}
+.chip:hover { border-color: var(--accent); }
+.chip-active { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+.custom-field-row { display: flex; gap: 4px; align-items: center; }
+.custom-field-row input { flex: 1; min-width: 0; }
+.template-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }

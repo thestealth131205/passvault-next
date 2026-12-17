@@ -22,6 +22,7 @@ import androidx.credentials.provider.ProviderClearCredentialStateRequest
 import androidx.credentials.provider.PublicKeyCredentialEntry
 import androidx.credentials.webauthn.PublicKeyCredentialRequestOptions
 import de.letheapp.passvaultnext.PassVaultApplication
+import de.letheapp.passvaultnext.data.BiometricUnlockManager
 import de.letheapp.passvaultnext.data.SessionStatus
 
 /**
@@ -131,6 +132,18 @@ class PassVaultCredentialProviderService : CredentialProviderService() {
             is BeginCreatePublicKeyCredentialRequest -> {
                 if (app.passkeyRepository == null) {
                     callback.onError(CreateCredentialUnsupportedException("Passkey-Repository nicht verfügbar."))
+                    return
+                }
+                // Abschnitt 12.5.1 verlangt vor jeder Schlüsseloperation einen frischen
+                // Biometrie-Scan. Ohne eingerichtete Biometrie würde die Create-Activity sonst
+                // erst nach der Auswahl im Systemdialog scheitern — hier bekommt der Nutzer die
+                // Ursache direkt im Credential-Manager-Dialog angezeigt.
+                if (!BiometricUnlockManager(this).isEnabled()) {
+                    callback.onError(
+                        CreateCredentialUnsupportedException(
+                            "Biometrische Entsperrung ist nicht aktiviert — bitte in PassVault Next beim Entsperren aktivieren, um Passkeys zu speichern.",
+                        ),
+                    )
                     return
                 }
                 CreatePublicKeyCredentialActivity.buildPendingIntent(this)

@@ -6,8 +6,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -20,27 +24,50 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import de.letheapp.passvaultnext.crypto.ItemCategory
+import de.letheapp.passvaultnext.ui.ui
 
 /**
- * Übersichtsseite zwischen Entsperren und der eigentlichen Eintragsliste: zeigt pro Kategorie
- * (Logindaten, Adressen) nur die Anzahl gespeicherter Einträge an. "Adressen" ist die Vorbereitung
- * für das künftige Adress-Autofill (Abschnitt 5 Baufortschritt) — die Liste existiert bereits als
- * eigener Screen, aber ohne Datenmodell/Backend dahinter, daher ist die Zahl hier immer 0.
+ * Übersichtsseite zwischen Entsperren und der eigentlichen Eintragsliste: eine Kachel pro
+ * Eintrags-Kategorie (Abschnitt 7.1 — Apps, Webseiten, Passkeys, Pins, Notizen) mit Anzahl der
+ * Einträge im aktiven Tresor, darüber „Alle Einträge", darunter „Adressen" (Vorbereitung für das
+ * künftige Adress-Autofill, noch ohne Datenmodell — daher immer 0).
+ *
+ * Eine Kategorie-Kachel öffnet die Eintragsliste mit vorausgewähltem Kategorie-Filter; der
+ * Plus-Button legt direkt von hier aus einen neuen Eintrag der gewählten Kategorie an.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OverviewScreen(
-    loginCount: Int,
+    vaultName: String?,
+    totalCount: Int,
+    categoryCounts: Map<ItemCategory, Int>,
     addressCount: Int,
-    onOpenLogins: () -> Unit,
+    onOpenAll: () -> Unit,
+    onOpenCategory: (ItemCategory) -> Unit,
     onOpenAddresses: () -> Unit,
+    onNewItem: (ItemCategory) -> Unit,
     onLock: () -> Unit,
 ) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("PassVault Next") },
+                title = {
+                    Column {
+                        Text("PassVault Next")
+                        if (!vaultName.isNullOrBlank()) {
+                            Text(
+                                text = vaultName,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                },
                 actions = {
                     IconButton(onClick = onLock) {
                         Icon(Icons.Filled.Lock, contentDescription = "Sperren")
@@ -48,18 +75,36 @@ fun OverviewScreen(
                 },
             )
         },
+        floatingActionButton = { NewItemFab(onNewItem = onNewItem) },
     ) { paddingValues ->
-        Column(modifier = Modifier.fillMaxSize().padding(paddingValues).padding(16.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+        ) {
             OverviewCategoryRow(
-                label = "Logindaten",
-                count = loginCount,
-                onClick = onOpenLogins,
+                icon = Icons.Filled.List,
+                label = "Alle Einträge",
+                count = totalCount,
+                onClick = onOpenAll,
             )
+            for (category in ItemCategory.entries) {
+                OverviewCategoryRow(
+                    icon = category.ui.icon,
+                    label = category.label,
+                    count = categoryCounts[category] ?: 0,
+                    onClick = { onOpenCategory(category) },
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            }
             OverviewCategoryRow(
+                icon = Icons.Filled.Home,
                 label = "Adressen",
                 count = addressCount,
                 onClick = onOpenAddresses,
-                modifier = Modifier.padding(top = 12.dp),
+                modifier = Modifier.padding(top = 12.dp, bottom = 88.dp),
             )
         }
     }
@@ -67,6 +112,7 @@ fun OverviewScreen(
 
 @Composable
 private fun OverviewCategoryRow(
+    icon: ImageVector,
     label: String,
     count: Int,
     onClick: () -> Unit,
@@ -77,9 +123,13 @@ private fun OverviewCategoryRow(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.padding(end = 16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(text = label, style = MaterialTheme.typography.titleMedium)
-                Text(text = "$count Einträge", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = if (count == 1) "1 Eintrag" else "$count Einträge",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             }
             Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null)
         }

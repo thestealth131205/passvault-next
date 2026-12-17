@@ -15,17 +15,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import de.letheapp.passvaultnext.crypto.ItemCategory
 
 /**
  * Platzhalter-Liste für Adressen — Vorbereitung für das künftige Adress-Autofill. Es gibt noch
  * kein Adress-Datenmodell/Backend (eigener Item-Typ bzw. eigene Tabelle folgt erst mit der
  * eigentlichen Autofill-Implementierung), daher zeigt dieser Screen aktuell nur den leeren
- * Zustand.
+ * Zustand. Der Plus-Button bietet trotzdem — wie auf allen anderen Listen — das Anlegen eines
+ * Eintrags beliebiger Kategorie an.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddressListScreen(
     onBack: () -> Unit,
+    onNewItem: (ItemCategory) -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -38,6 +41,7 @@ fun AddressListScreen(
                 },
             )
         },
+        floatingActionButton = { NewItemFab(onNewItem = onNewItem) },
     ) { paddingValues ->
         Box(
             modifier = Modifier.fillMaxSize().padding(paddingValues).padding(32.dp),

@@ -2,6 +2,8 @@ package de.letheapp.passvaultnext.credentials
 
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
+import androidx.credentials.exceptions.GetCredentialUnknownException
 import androidx.credentials.GetCredentialResponse
 import androidx.credentials.PublicKeyCredential
 import androidx.credentials.provider.PendingIntentHandler
@@ -47,7 +49,7 @@ class GetPublicKeyCredentialActivity : FragmentActivity() {
         val passkeyRepository = app.passkeyRepository
         val session = app.sessionManager
         if (passkeyRepository == null || session?.state?.value?.status != SessionStatus.UNLOCKED) {
-            cancel()
+            fail("PassVault Next ist gesperrt — bitte zuerst die App öffnen und entsperren.")
             return
         }
 
@@ -60,13 +62,13 @@ class GetPublicKeyCredentialActivity : FragmentActivity() {
 
         val origin = WebAuthnOriginValidator.resolveOrigin(callingAppInfo)
         if (origin == null || !WebAuthnOriginValidator.isOriginAllowedForRpId(origin, rpId)) {
-            cancel()
+            fail("Die Anfrage kommt von einer Herkunft, die nicht zur Webseite passt — abgebrochen.")
             return
         }
 
         val biometricUnlockManager = BiometricUnlockManager(this)
         if (!biometricUnlockManager.isEnabled()) {
-            cancel()
+            fail("Biometrische Entsperrung ist nicht aktiviert — bitte in PassVault Next beim Entsperren aktivieren.")
             return
         }
 
@@ -104,7 +106,7 @@ class GetPublicKeyCredentialActivity : FragmentActivity() {
                     )
                     setResult(RESULT_OK, resultIntent)
                 } catch (e: Exception) {
-                    setResult(RESULT_CANCELED)
+                    reportError("Anmeldung mit Passkey fehlgeschlagen: ${e.message ?: e.javaClass.simpleName}")
                 } finally {
                     SecureBytes.wipe(password)
                     finish()
@@ -142,6 +144,23 @@ class GetPublicKeyCredentialActivity : FragmentActivity() {
     private fun cancel() {
         setResult(RESULT_CANCELED)
         finish()
+    }
+
+    /**
+     * Wie [cancel], aber mit für den Nutzer sichtbarer Ursache: als Toast und als
+     * Credential-Manager-Exception, damit auch die aufrufende App/Browser eine Fehlermeldung statt
+     * eines kommentarlosen Abbruchs erhält.
+     */
+    private fun fail(message: String) {
+        reportError(message)
+        finish()
+    }
+
+    private fun reportError(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        val resultIntent = Intent()
+        PendingIntentHandler.setGetCredentialException(resultIntent, GetCredentialUnknownException(message))
+        setResult(RESULT_OK, resultIntent)
     }
 
     companion object {

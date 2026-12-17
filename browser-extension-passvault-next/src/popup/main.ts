@@ -1,5 +1,6 @@
-import type { ItemPlaintext } from '@/crypto/constants'
-import { emptyItemPlaintext } from '@/crypto/constants'
+import type { ItemCategory, ItemPlaintext } from '@/crypto/constants'
+import { emptyItemPlaintext, isAutofillCandidate, resolveItemCategory } from '@/crypto/constants'
+import { CATEGORY_META, CATEGORY_ORDER } from '@/shared/categoryMeta'
 import type { BackgroundRequest, BackgroundResponse, ContentScriptRequest, SessionStatusPayload, VaultItemSummary } from '@/shared/messages'
 import { loadSettings } from '@/shared/settings'
 
@@ -23,13 +24,15 @@ type ViewState =
     | { kind: 'locked' }
     | { kind: 'list' }
     | { kind: 'detail'; itemId: string }
-    | { kind: 'edit'; itemId: string | null }
+    | { kind: 'edit'; itemId: string | null; category: ItemCategory }
     | { kind: 'change_password' }
 
 let view: ViewState = { kind: 'loading' }
 let status: SessionStatusPayload | null = null
 let items: VaultItemSummary[] = []
 let lastError: string | null = null
+/** Aktiver Kategorie-Filter der Liste (`null` = alle) — Abschnitt 7.1. */
+let listCategory: ItemCategory | null = null
 
 const app = document.getElementById('app')
 if (!app) throw new Error('Popup-Root-Element #app fehlt.')
@@ -194,13 +197,47 @@ function renderPasswordForm(
     content.append(form)
 }
 
-function renderList(content: HTMLElement): void {
+/**
+ * Plus-Button mit Kategorie-Auswahl (Abschnitt 7.1) — klappt ein Menü mit allen fünf Kategorien
+ * auf, analog zum „+ Neu"-Menü im Nextcloud-Frontend und zum Plus-Button der Android-App.
+ */
+function renderNewItemMenu(content: HTMLElement): void {
+    const wrapper = el('div', { className: 'new-item-menu' })
     const addButton = el('button', { className: 'btn-primary', text: '+ Neuer Eintrag' })
+    const menu = el('div', { className: 'category-menu' })
+    menu.hidden = true
+    for (const category of CATEGORY_ORDER) {
+        const meta = CATEGORY_META[category]
+        const option = el('button', { className: 'btn-secondary', text: `${meta.icon} ${meta.singular}`, attrs: { type: 'button' } })
+        option.addEventListener('click', () => {
+            view = { kind: 'edit', itemId: null, category }
+            render()
+        })
+        menu.append(option)
+    }
     addButton.addEventListener('click', () => {
-        view = { kind: 'edit', itemId: null }
-        render()
+        menu.hidden = !menu.hidden
     })
-    content.append(addButton)
+    wrapper.append(addButton, menu)
+    content.append(wrapper)
+}
+
+/**
+ * Zweite Zeile je Kategorie: Benutzername/URL für Logins, erstes sichtbares Zusatzfeld bzw. erste
+ * Textzeile für Pins und Notizen. Verdeckte Feldwerte werden nie angezeigt (wie Android).
+ */
+function itemSubtitle(item: ItemPlaintext): string {
+    const category = resolveItemCategory(item)
+    if (category === 'pin' || category === 'note') {
+        const visibleField = item.customFields.find((f) => !f.sensitive && f.value)
+        if (visibleField) return `${visibleField.label}: ${visibleField.value}`
+        return (item.notes.split('\n')[0] ?? '').slice(0, 80)
+    }
+    return item.username || item.url
+}
+
+function renderList(content: HTMLElement): void {
+    renderNewItemMenu(content)
 
     const changePasswordLink = el('a', { className: 'link', text: 'Master-Passwort ändern' })
     changePasswordLink.addEventListener('click', () => {
@@ -215,11 +252,50 @@ function renderList(content: HTMLElement): void {
         return
     }
 
-    const list = el('ul', { className: 'item-list' })
+    const counts = new Map<ItemCategory, number>()
     for (const entry of items) {
+        const category = resolveItemCategory(entry.item)
+        counts.set(category, (counts.get(category) ?? 0) + 1)
+    }
+
+    const filterRow = el('div', { className: 'category-filter' })
+    const allChip = el('button', {
+        className: listCategory === null ? 'chip chip-active' : 'chip',
+        text: `Alle (${items.length})`,
+        attrs: { type: 'button' },
+    })
+    allChip.addEventListener('click', () => {
+        listCategory = null
+        render()
+    })
+    filterRow.append(allChip)
+    for (const category of CATEGORY_ORDER) {
+        const meta = CATEGORY_META[category]
+        const chip = el('button', {
+            className: listCategory === category ? 'chip chip-active' : 'chip',
+            text: `${meta.icon} ${meta.label} (${counts.get(category) ?? 0})`,
+            attrs: { type: 'button' },
+        })
+        chip.addEventListener('click', () => {
+            listCategory = listCategory === category ? null : category
+            render()
+        })
+        filterRow.append(chip)
+    }
+    content.append(filterRow)
+
+    const visibleItems = listCategory === null ? items : items.filter((entry) => resolveItemCategory(entry.item) === listCategory)
+    if (visibleItems.length === 0) {
+        content.append(el('div', { className: 'empty-state', text: `Keine Einträge in „${CATEGORY_META[listCategory ?? 'website'].label}".` }))
+        return
+    }
+
+    const list = el('ul', { className: 'item-list' })
+    for (const entry of visibleItems) {
+        const meta = CATEGORY_META[resolveItemCategory(entry.item)]
         const row = el('li', { className: 'item-row' })
-        row.append(el('div', { className: 'title', text: entry.item.title || entry.item.url || '(ohne Titel)' }))
-        row.append(el('div', { className: 'username', text: entry.item.username || '(ohne Benutzername)' }))
+        row.append(el('div', { className: 'title', text: `${meta.icon} ${entry.item.title || entry.item.url || '(ohne Titel)'}` }))
+        row.append(el('div', { className: 'username', text: itemSubtitle(entry.item) || '—' }))
         row.addEventListener('click', () => {
             view = { kind: 'detail', itemId: entry.itemId }
             render()
@@ -246,15 +322,21 @@ function renderDetail(content: HTMLElement, itemId: string): void {
         render()
     })
     content.append(backLink)
-    content.append(el('h2', { text: entry.item.title || '(ohne Titel)', attrs: { style: 'font-size: 14px; margin: 10px 0;' } }))
+    const category = resolveItemCategory(entry.item)
+    const meta = CATEGORY_META[category]
+    content.append(el('h2', { text: `${meta.icon} ${entry.item.title || '(ohne Titel)'}`, attrs: { style: 'font-size: 14px; margin: 10px 0;' } }))
+    content.append(el('div', { className: 'username', text: meta.singular }))
 
     const grid = el('div', { className: 'detail-grid' })
 
+    // Felder werden auch dann angezeigt, wenn die Kategorie sie im Editor ausblendet, aber Werte
+    // vorhanden sind (z. B. nach einem Kategoriewechsel) — es darf nie ein Wert unsichtbar werden.
     const fields: Array<{ label: string; value: string; secret: boolean }> = [
-        { label: 'Benutzername', value: entry.item.username, secret: false },
-        { label: 'Passwort', value: entry.item.password, secret: true },
-        { label: 'URL', value: entry.item.url, secret: false },
-        { label: 'Notizen', value: entry.item.notes, secret: false },
+        { label: meta.usernameLabel, value: entry.item.username, secret: false },
+        { label: meta.passwordLabel, value: entry.item.password, secret: true },
+        { label: meta.urlLabel, value: entry.item.url, secret: false },
+        ...entry.item.customFields.map((f) => ({ label: f.label || 'Feld', value: f.value, secret: f.sensitive })),
+        { label: meta.notesLabel, value: entry.item.notes, secret: false },
     ]
 
     for (const field of fields) {
@@ -287,6 +369,7 @@ function renderDetail(content: HTMLElement, itemId: string): void {
 
     content.append(grid)
 
+    // Nur Logins (Apps/Webseiten) lassen sich in Seiten ausfüllen (Abschnitt 7.1).
     const fillButton = el('button', { className: 'btn-primary', text: 'In Seite ausfüllen', attrs: { style: 'margin-top: 12px;' } })
     fillButton.addEventListener('click', async () => {
         lastError = null
@@ -306,12 +389,14 @@ function renderDetail(content: HTMLElement, itemId: string): void {
             render()
         }
     })
-    content.append(fillButton)
+    if (isAutofillCandidate(entry.item)) {
+        content.append(fillButton)
+    }
 
     const actionRow = el('div', { className: 'btn-row', attrs: { style: 'margin-top: 10px;' } })
     const editButton = el('button', { className: 'btn-secondary', text: 'Bearbeiten' })
     editButton.addEventListener('click', () => {
-        view = { kind: 'edit', itemId: entry.itemId }
+        view = { kind: 'edit', itemId: entry.itemId, category }
         render()
     })
     const deleteButton = el('button', { className: 'btn-danger', text: 'Löschen' })
@@ -326,23 +411,55 @@ function renderDetail(content: HTMLElement, itemId: string): void {
     content.append(actionRow)
 }
 
-function renderEdit(content: HTMLElement, itemId: string | null): void {
-    const existing = itemId ? items.find((i) => i.itemId === itemId)?.item : null
-    const draft: ItemPlaintext = existing ? { ...existing } : emptyItemPlaintext()
+/**
+ * Entwurf des aktuell bearbeiteten Eintrags — überlebt das Neu-Rendern beim Kategoriewechsel bzw.
+ * beim Hinzufügen/Entfernen von Zusatzfeldern. Wird beim Verlassen des Editors verworfen.
+ */
+let editDraft: { itemId: string | null; item: ItemPlaintext } | null = null
+
+function renderEdit(content: HTMLElement, itemId: string | null, category: ItemCategory): void {
+    if (!editDraft || editDraft.itemId !== itemId) {
+        const existing = itemId ? items.find((i) => i.itemId === itemId)?.item : null
+        const initial = existing ? { ...existing, customFields: existing.customFields.map((f) => ({ ...f })) } : emptyItemPlaintext()
+        editDraft = { itemId, item: initial }
+    }
+    const draft = editDraft.item
+    draft.category = category
+    const meta = CATEGORY_META[category]
+
+    function leaveEditor(): void {
+        editDraft = null
+    }
 
     const backLink = el('a', { className: 'link', text: '← Abbrechen' })
     backLink.addEventListener('click', () => {
+        leaveEditor()
         view = itemId ? { kind: 'detail', itemId } : { kind: 'list' }
         render()
     })
     content.append(backLink)
 
-    const form = el('form')
+    const form = el('form', { attrs: { style: 'margin-top: 10px;' } })
 
-    function textField(label: string, value: string, onInput: (value: string) => void, type = 'text'): void {
+    const categoryField = el('div', { className: 'field' })
+    categoryField.append(el('label', { text: 'Kategorie' }))
+    const categorySelect = el('select')
+    for (const option of CATEGORY_ORDER) {
+        const optionEl = el('option', { text: `${CATEGORY_META[option].icon} ${CATEGORY_META[option].singular}`, attrs: { value: option } })
+        if (option === category) optionEl.selected = true
+        categorySelect.append(optionEl)
+    }
+    categorySelect.addEventListener('change', () => {
+        view = { kind: 'edit', itemId, category: categorySelect.value as ItemCategory }
+        render()
+    })
+    categoryField.append(categorySelect)
+    form.append(categoryField)
+
+    function textField(label: string, value: string, onInput: (value: string) => void, type = 'text', placeholder = ''): void {
         const field = el('div', { className: 'field' })
         field.append(el('label', { text: label }))
-        const input = el('input', { attrs: { type } })
+        const input = el('input', { attrs: { type, placeholder } })
         input.value = value
         input.addEventListener('input', () => onInput(input.value))
         field.append(input)
@@ -350,29 +467,84 @@ function renderEdit(content: HTMLElement, itemId: string | null): void {
     }
 
     textField('Titel', draft.title, (v) => (draft.title = v))
-    textField('Benutzername', draft.username, (v) => (draft.username = v))
+    if (meta.showUsername) {
+        textField(meta.usernameLabel, draft.username, (v) => (draft.username = v))
+    }
 
-    const passwordField = el('div', { className: 'field' })
-    passwordField.append(el('label', { text: 'Passwort' }))
-    const passwordRow = el('div', { className: 'btn-row' })
-    const passwordInput = el('input', { attrs: { type: 'text' } })
-    passwordInput.value = draft.password
-    passwordInput.addEventListener('input', () => (draft.password = passwordInput.value))
-    const generateButton = el('button', { className: 'btn-secondary', text: 'Generieren', attrs: { type: 'button' } })
-    generateButton.addEventListener('click', async () => {
-        const result = await sendToBackground<{ password: string }>({ type: 'GENERATE_PASSWORD' })
-        passwordInput.value = result.password
-        draft.password = result.password
+    if (meta.showPassword) {
+        const passwordField = el('div', { className: 'field' })
+        passwordField.append(el('label', { text: meta.passwordLabel }))
+        const passwordRow = el('div', { className: 'btn-row' })
+        const passwordInput = el('input', { attrs: { type: 'text', inputmode: category === 'pin' ? 'numeric' : 'text' } })
+        passwordInput.value = draft.password
+        passwordInput.addEventListener('input', () => (draft.password = passwordInput.value))
+        passwordRow.append(passwordInput)
+        if (category !== 'pin') {
+            const generateButton = el('button', { className: 'btn-secondary', text: 'Generieren', attrs: { type: 'button' } })
+            generateButton.addEventListener('click', async () => {
+                const result = await sendToBackground<{ password: string }>({ type: 'GENERATE_PASSWORD' })
+                passwordInput.value = result.password
+                draft.password = result.password
+            })
+            passwordRow.append(generateButton)
+        }
+        passwordField.append(passwordRow)
+        form.append(passwordField)
+    }
+
+    if (meta.showUrl) {
+        textField(meta.urlLabel, draft.url, (v) => (draft.url = v), category === 'app' ? 'text' : 'url', meta.urlPlaceholder)
+    }
+
+    // Benutzerdefinierte Felder (Abschnitt 7: `customFields`) — z. B. Bankname, IBAN, Telefonnummer.
+    const customSection = el('div', { className: 'field' })
+    customSection.append(el('label', { text: 'Zusatzfelder' }))
+    draft.customFields.forEach((customField, index) => {
+        const row = el('div', { className: 'custom-field-row' })
+        const labelInput = el('input', { attrs: { type: 'text', placeholder: 'Bezeichnung' } })
+        labelInput.value = customField.label
+        labelInput.addEventListener('input', () => (customField.label = labelInput.value))
+        const valueInput = el('input', { attrs: { type: customField.sensitive ? 'password' : 'text', placeholder: 'Wert' } })
+        valueInput.value = customField.value
+        valueInput.addEventListener('input', () => (customField.value = valueInput.value))
+        const sensitiveButton = el('button', {
+            className: 'icon-button',
+            text: customField.sensitive ? '🔒' : '🔓',
+            attrs: { type: 'button', title: customField.sensitive ? 'Verdeckt — klicken zum Anzeigen' : 'Sichtbar — klicken zum Verdecken' },
+        })
+        sensitiveButton.addEventListener('click', () => {
+            customField.sensitive = !customField.sensitive
+            render()
+        })
+        const removeButton = el('button', { className: 'icon-button', text: '✕', attrs: { type: 'button', title: 'Feld entfernen' } })
+        removeButton.addEventListener('click', () => {
+            draft.customFields.splice(index, 1)
+            render()
+        })
+        row.append(labelInput, valueInput, sensitiveButton, removeButton)
+        customSection.append(row)
     })
-    passwordRow.append(passwordInput, generateButton)
-    passwordField.append(passwordRow)
-    form.append(passwordField)
-
-    textField('URL', draft.url, (v) => (draft.url = v), 'url')
+    const templateRow = el('div', { className: 'template-row' })
+    for (const template of meta.fieldTemplates) {
+        const templateButton = el('button', { className: 'chip', text: `+ ${template.label}`, attrs: { type: 'button' } })
+        templateButton.addEventListener('click', () => {
+            draft.customFields.push({ label: template.label, value: '', sensitive: template.sensitive })
+            render()
+        })
+        templateRow.append(templateButton)
+    }
+    const addFieldButton = el('button', { className: 'chip', text: '+ Feld', attrs: { type: 'button' } })
+    addFieldButton.addEventListener('click', () => {
+        draft.customFields.push({ label: '', value: '', sensitive: false })
+        render()
+    })
+    templateRow.append(addFieldButton)
+    customSection.append(templateRow)
+    form.append(customSection)
 
     const notesField = el('div', { className: 'field' })
-    notesField.append(el('label', { text: 'Notizen' }))
-    const notesInput = el('textarea')
+    notesField.append(el('label', { text: meta.notesLabel }))
+    const notesInput = el('textarea', { attrs: { rows: String(meta.notesRows) } })
     notesInput.value = draft.notes
     notesInput.addEventListener('input', () => (draft.notes = notesInput.value))
     notesField.append(notesInput)
@@ -386,11 +558,17 @@ function renderEdit(content: HTMLElement, itemId: string | null): void {
         saveButton.disabled = true
         try {
             lastError = null
-            if (itemId) {
-                await sendToBackground({ type: 'UPDATE_ITEM', itemId, item: draft })
-            } else {
-                await sendToBackground({ type: 'CREATE_ITEM', item: draft })
+            const item: ItemPlaintext = {
+                ...draft,
+                category,
+                customFields: draft.customFields.filter((f) => f.label.trim() !== '' || f.value !== ''),
             }
+            if (itemId) {
+                await sendToBackground({ type: 'UPDATE_ITEM', itemId, item })
+            } else {
+                await sendToBackground({ type: 'CREATE_ITEM', item })
+            }
+            leaveEditor()
             await refreshItems()
             view = { kind: 'list' }
             render()
@@ -458,6 +636,9 @@ function renderChangePassword(content: HTMLElement): void {
 function render(): void {
     if (!app) return
     clear(app)
+    // Ein Editor-Entwurf gilt nur, solange der Editor offen ist — sonst würde ein späteres
+    // „+ Neuer Eintrag" Werte eines abgebrochenen Entwurfs wieder anzeigen.
+    if (view.kind !== 'edit') editDraft = null
 
     const container = el('div')
 
@@ -523,7 +704,7 @@ function render(): void {
             renderHeader(container, view.itemId ? 'Eintrag bearbeiten' : 'Neuer Eintrag', true)
             const content = el('div', { className: 'content' })
             renderErrorBanner(content)
-            renderEdit(content, view.itemId)
+            renderEdit(content, view.itemId, view.category)
             container.append(content)
             break
         }

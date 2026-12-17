@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
@@ -25,7 +24,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,13 +75,13 @@ fun VaultListScreen(
     onOpenChangePassword: () -> Unit,
     onOpenImport: () -> Unit,
     onOpenExport: () -> Unit,
+    initialCategory: ItemCategory? = null,
 ) {
     val scope = rememberCoroutineScope()
     var vaultMenuExpanded by remember { mutableStateOf(false) }
     var overflowMenuExpanded by remember { mutableStateOf(false) }
-    var newItemMenuExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var activeCategory by remember { mutableStateOf<ItemCategory?>(null) }
+    var activeCategory by remember { mutableStateOf(initialCategory) }
     /** `null` = kein Dialog, sonst (vaultId oder null für "neu", Startwert). */
     var vaultNameDialog by remember { mutableStateOf<Pair<String?, String>?>(null) }
     val categoryCounts = remember(items) { items.groupingBy { it.second.resolvedCategory }.eachCount() }
@@ -195,25 +193,7 @@ fun VaultListScreen(
                 },
             )
         },
-        floatingActionButton = {
-            Box {
-                FloatingActionButton(onClick = { newItemMenuExpanded = true }) {
-                    Icon(Icons.Filled.Add, contentDescription = "Eintrag hinzufügen")
-                }
-                DropdownMenu(expanded = newItemMenuExpanded, onDismissRequest = { newItemMenuExpanded = false }) {
-                    for (category in ItemCategory.entries) {
-                        DropdownMenuItem(
-                            text = { Text(category.singular) },
-                            leadingIcon = { Icon(category.ui.icon, contentDescription = null) },
-                            onClick = {
-                                newItemMenuExpanded = false
-                                onNewItem(category)
-                            },
-                        )
-                    }
-                }
-            }
-        },
+        floatingActionButton = { NewItemFab(onNewItem = onNewItem) },
     ) { paddingValues ->
         Column(modifier = Modifier.fillMaxSize().padding(paddingValues)) {
             OutlinedTextField(

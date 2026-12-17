@@ -4,6 +4,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
+import androidx.credentials.exceptions.CreateCredentialUnknownException
 import androidx.credentials.CreatePublicKeyCredentialRequest
 import androidx.credentials.CreatePublicKeyCredentialResponse
 import androidx.credentials.provider.PendingIntentHandler
@@ -48,7 +50,7 @@ class CreatePublicKeyCredentialActivity : FragmentActivity() {
         val passkeyRepository = app.passkeyRepository
         val session = app.sessionManager
         if (passkeyRepository == null || session?.state?.value?.status != SessionStatus.UNLOCKED) {
-            cancel()
+            fail("PassVault Next ist gesperrt — bitte zuerst die App öffnen und entsperren.")
             return
         }
 
@@ -61,7 +63,7 @@ class CreatePublicKeyCredentialActivity : FragmentActivity() {
 
         val origin = WebAuthnOriginValidator.resolveOrigin(callingAppInfo)
         if (origin == null || !WebAuthnOriginValidator.isOriginAllowedForRpId(origin, options.rp.id)) {
-            cancel()
+            fail("Die Anfrage kommt von einer Herkunft, die nicht zur Webseite passt — abgebrochen.")
             return
         }
 
@@ -70,7 +72,7 @@ class CreatePublicKeyCredentialActivity : FragmentActivity() {
             // Ohne eingerichtete Biometrie gibt es in diesem Flow keinen Weg, risikofrei an das
             // Master-Passwort zu kommen (Abschnitt 12.5.1 verlangt einen frischen Scan vor jeder
             // Schlüsseloperation) — der Nutzer muss Biometrie zuerst in der App aktivieren.
-            cancel()
+            fail("Biometrische Entsperrung ist nicht aktiviert — bitte in PassVault Next beim Entsperren aktivieren.")
             return
         }
 
@@ -111,7 +113,7 @@ class CreatePublicKeyCredentialActivity : FragmentActivity() {
                     )
                     setResult(RESULT_OK, resultIntent)
                 } catch (e: Exception) {
-                    setResult(RESULT_CANCELED)
+                    reportError("Passkey konnte nicht gespeichert werden: ${e.message ?: e.javaClass.simpleName}")
                 } finally {
                     SecureBytes.wipe(password)
                     finish()
@@ -142,6 +144,23 @@ class CreatePublicKeyCredentialActivity : FragmentActivity() {
     private fun cancel() {
         setResult(RESULT_CANCELED)
         finish()
+    }
+
+    /**
+     * Wie [cancel], aber mit für den Nutzer sichtbarer Ursache: als Toast und als
+     * Credential-Manager-Exception, damit auch die aufrufende App/Browser eine Fehlermeldung statt
+     * eines kommentarlosen Abbruchs erhält.
+     */
+    private fun fail(message: String) {
+        reportError(message)
+        finish()
+    }
+
+    private fun reportError(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        val resultIntent = Intent()
+        PendingIntentHandler.setCreateCredentialException(resultIntent, CreateCredentialUnknownException(message))
+        setResult(RESULT_OK, resultIntent)
     }
 
     companion object {

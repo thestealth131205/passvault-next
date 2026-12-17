@@ -37,7 +37,7 @@ private const val ROUTE_REGISTER = "register"
 private const val ROUTE_UNLOCK = "unlock"
 private const val ROUTE_OVERVIEW = "overview"
 private const val ROUTE_ADDRESS_LIST = "address_list"
-private const val ROUTE_VAULT_LIST = "vault_list"
+private const val ROUTE_VAULT_LIST = "vault_list?category={category}"
 private const val ROUTE_CHANGE_PASSWORD = "change_password"
 private const val ROUTE_ITEM_EDITOR = "item_editor/{itemId}?category={category}"
 private const val ROUTE_IMPORT = "import"
@@ -89,7 +89,7 @@ fun PassVaultNavHost(app: PassVaultApplication) {
             RegisterScreen { password ->
                 try {
                     app.sessionManager!!.registerAccount(password)
-                    navController.navigate(ROUTE_VAULT_LIST) { popUpTo(ROUTE_REGISTER) { inclusive = true } }
+                    navController.navigate(ROUTE_OVERVIEW) { popUpTo(ROUTE_REGISTER) { inclusive = true } }
                     Result.success(Unit)
                 } catch (e: Exception) {
                     Result.failure(e)
@@ -155,11 +155,18 @@ fun PassVaultNavHost(app: PassVaultApplication) {
             val vaultState by vaultRepository.state.collectAsState()
             LaunchedEffect(Unit) { vaultRepository.loadVaults() }
 
+            val categoryCounts = remember(vaultState.activeItems) {
+                vaultState.activeItems.groupingBy { it.second.resolvedCategory }.eachCount()
+            }
             OverviewScreen(
-                loginCount = vaultState.activeItems.count { it.second.resolvedCategory.isAutofillCandidate },
+                vaultName = vaultState.activeVaultId?.let { vaultState.displayName(it) },
+                totalCount = vaultState.activeItems.size,
+                categoryCounts = categoryCounts,
                 addressCount = 0,
-                onOpenLogins = { navController.navigate(ROUTE_VAULT_LIST) },
+                onOpenAll = { navController.navigate("vault_list") },
+                onOpenCategory = { category -> navController.navigate("vault_list?category=${category.wireValue}") },
                 onOpenAddresses = { navController.navigate(ROUTE_ADDRESS_LIST) },
+                onNewItem = { category -> navController.navigate(newItemRoute(category)) },
                 onLock = {
                     session.lock()
                     navController.navigate(ROUTE_UNLOCK) { popUpTo(0) }
@@ -168,10 +175,23 @@ fun PassVaultNavHost(app: PassVaultApplication) {
         }
 
         composable(ROUTE_ADDRESS_LIST) {
-            AddressListScreen(onBack = { navController.popBackStack() })
+            AddressListScreen(
+                onBack = { navController.popBackStack() },
+                onNewItem = { category -> navController.navigate(newItemRoute(category)) },
+            )
         }
 
-        composable(ROUTE_VAULT_LIST) {
+        composable(
+            ROUTE_VAULT_LIST,
+            arguments = listOf(
+                navArgument("category") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+            ),
+        ) { backStackEntry ->
+            val initialCategory = ItemCategory.fromWireValue(backStackEntry.arguments?.getString("category"))
             val session = app.sessionManager
             val vaultRepository = app.vaultRepository
             if (session == null || vaultRepository == null) {
@@ -192,7 +212,7 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                 onCreateVault = { name -> vaultRepository.createVault(name) },
                 onRenameVault = { vaultId, name -> vaultRepository.renameVault(vaultId, name) },
                 onOpenItem = { itemId -> navController.navigate("item_editor/$itemId") },
-                onNewItem = { category -> navController.navigate("item_editor/$NEW_ITEM_MARKER?category=${category.wireValue}") },
+                onNewItem = { category -> navController.navigate(newItemRoute(category)) },
                 onDeleteItem = { itemId -> vaultRepository.deleteItem(itemId) },
                 onLock = {
                     session.lock()
@@ -201,6 +221,7 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                 onOpenChangePassword = { navController.navigate(ROUTE_CHANGE_PASSWORD) },
                 onOpenImport = { navController.navigate(ROUTE_IMPORT) },
                 onOpenExport = { navController.navigate(ROUTE_EXPORT) },
+                initialCategory = initialCategory,
             )
         }
 
@@ -285,3 +306,5 @@ fun PassVaultNavHost(app: PassVaultApplication) {
         }
     }
 }
+
+private fun newItemRoute(category: ItemCategory): String = "item_editor/$NEW_ITEM_MARKER?category=${category.wireValue}"
