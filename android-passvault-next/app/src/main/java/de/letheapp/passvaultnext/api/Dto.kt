@@ -16,7 +16,7 @@ data class AuthParamsResponse(
 )
 
 @Serializable
-data class VaultRefDto(val vaultId: String, val vkBlob: String)
+data class VaultRefDto(val vaultId: String, val vkBlob: String, val nameBlob: String? = null)
 
 @Serializable
 data class RegisterRequest(
@@ -54,6 +54,8 @@ data class ChangePasswordResponse(val changed: Boolean)
 data class VaultDto(
     val vaultId: String,
     val vkBlob: String,
+    /** Abschnitt 15: ASK-verschlüsselter Anzeigename, `null` = kein Name vergeben. */
+    val nameBlob: String? = null,
     val encCount: Int,
     val createdAt: Long,
     val updatedAt: Long,
@@ -63,7 +65,14 @@ data class VaultDto(
 data class VaultListResponse(val vaults: List<VaultDto>)
 
 @Serializable
-data class CreateVaultRequest(val vaultId: String, val vkBlob: String)
+data class CreateVaultRequest(val vaultId: String, val vkBlob: String, val nameBlob: String? = null)
+
+/** Abschnitt 15: Umbenennen — nur der verschlüsselte Name ändert sich, `vaultId` bleibt. */
+@Serializable
+data class RenameVaultRequest(val nameBlob: String)
+
+@Serializable
+data class RenameVaultResponse(val vaultId: String, val nameBlob: String? = null, val updatedAt: Long)
 
 @Serializable
 data class CreateVaultResponse(val vaultId: String, val createdAt: Long)

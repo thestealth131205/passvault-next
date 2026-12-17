@@ -8,18 +8,22 @@ import {
     buildNewVault,
     decryptAttachment,
     decryptItem,
+    decryptVaultName,
     encryptAttachment,
     encryptItem,
+    encryptVaultName,
     rotateVaultKey,
 } from '../crypto/keyHierarchy'
 import type { AttachmentPlaintext, ItemPlaintext } from '../crypto/constants'
-import { ATTACHMENT_SCHEMA_VERSION } from '../crypto/constants'
+import { ATTACHMENT_SCHEMA_VERSION, VAULT_NAME_MAX_LENGTH } from '../crypto/constants'
 import { base64ToBytes, bytesToBase64 } from '../crypto/encoding'
 import { useSessionStore } from './session'
 
 interface VaultState {
     vaults: VaultDto[]
     activeVaultId: string | null
+    /** Entschlüsselte Tresor-Namen (Abschnitt 15), nur im RAM. */
+    vaultNames: Record<string, string>
     itemsByVault: Record<string, ItemDto[]>
     decryptedItems: Record<string, ItemPlaintext>
     attachmentsByItem: Record<string, AttachmentMetaDto[]>
@@ -37,6 +41,7 @@ export const useVaultStore = defineStore('vault', {
     state: (): VaultState => ({
         vaults: [],
         activeVaultId: null,
+        vaultNames: {},
         itemsByVault: {},
         decryptedItems: {},
         attachmentsByItem: {},
@@ -52,6 +57,18 @@ export const useVaultStore = defineStore('vault', {
             const items = state.itemsByVault[state.activeVaultId] ?? []
             return items.map((item) => state.decryptedItems[item.itemId]).filter((item): item is ItemPlaintext => !!item)
         },
+
+        /** Anzeigename eines Tresors; ohne vergebenen Namen ein Ersatzname aus Position + ID. */
+        vaultDisplayName(state): (vaultId: string) => string {
+            return (vaultId: string): string => {
+                const name = state.vaultNames[vaultId]
+                if (name) {
+                    return name
+                }
+                const index = state.vaults.findIndex((v) => v.vaultId === vaultId)
+                return index === 0 ? 'Mein Tresor' : `Tresor ${vaultId.slice(0, 8)}`
+            }
+        },
     },
 
     actions: {
@@ -60,6 +77,7 @@ export const useVaultStore = defineStore('vault', {
             try {
                 const response = await vaultApi.listVaults()
                 this.vaults = response.vaults
+                await this.decryptVaultNames()
                 if (!this.activeVaultId && this.vaults.length > 0) {
                     const first = this.vaults[0]
                     if (first) {
@@ -91,16 +109,74 @@ export const useVaultStore = defineStore('vault', {
             }
         },
 
-        async createVault(): Promise<string> {
+        /**
+         * Entschlüsselt alle vorhandenen `nameBlob`s (Abschnitt 15) mit dem ASK. Ein nicht
+         * entschlüsselbarer Name (manipulierter Blob) wird verworfen statt den ganzen Ladevorgang
+         * abzubrechen — der Tresor erscheint dann mit Ersatznamen.
+         */
+        async decryptVaultNames(): Promise<void> {
+            const session = useSessionStore()
+            if (!session.ask) {
+                return
+            }
+            const names: Record<string, string> = {}
+            for (const vault of this.vaults) {
+                if (!vault.nameBlob) {
+                    continue
+                }
+                try {
+                    names[vault.vaultId] = await decryptVaultName(session.ask, vault.vaultId, vault.nameBlob)
+                } catch {
+                    // Ersatzname über vaultDisplayName
+                }
+            }
+            this.vaultNames = names
+        },
+
+        normalizeVaultName(name: string): string {
+            const trimmed = name.trim()
+            if (!trimmed) {
+                throw new Error('Der Tresor-Name darf nicht leer sein.')
+            }
+            if (trimmed.length > VAULT_NAME_MAX_LENGTH) {
+                throw new Error(`Der Tresor-Name darf höchstens ${VAULT_NAME_MAX_LENGTH} Zeichen lang sein.`)
+            }
+            return trimmed
+        },
+
+        /**
+         * Benennt einen Tresor um (Abschnitt 15): nur der ASK-verschlüsselte Name wird ersetzt,
+         * `vaultId`, VK, Einträge und Anhänge bleiben unverändert.
+         */
+        async renameVault(vaultId: string, name: string): Promise<void> {
+            const session = useSessionStore()
+            if (!session.ask) {
+                throw new Error('Tresor ist nicht entsperrt.')
+            }
+            const normalized = this.normalizeVaultName(name)
+            const nameBlob = await encryptVaultName(session.ask, vaultId, normalized)
+            const response = await vaultApi.renameVault(vaultId, nameBlob)
+            const vault = this.vaults.find((v) => v.vaultId === vaultId)
+            if (vault) {
+                vault.nameBlob = response.nameBlob
+                vault.updatedAt = response.updatedAt
+            }
+            this.vaultNames[vaultId] = normalized
+        },
+
+        async createVault(name: string): Promise<string> {
             const session = useSessionStore()
             if (!session.ask) {
                 throw new Error('Tresor ist nicht entsperrt.')
             }
 
+            const normalized = this.normalizeVaultName(name)
             const vaultId = crypto.randomUUID()
             const { vkBlob, vk } = await buildNewVault(session.ask, vaultId)
-            await vaultApi.createVault(vaultId, vkBlob)
+            const nameBlob = await encryptVaultName(session.ask, vaultId, normalized)
+            await vaultApi.createVault(vaultId, vkBlob, nameBlob)
             session.registerVaultKey(vaultId, vk)
+            this.vaultNames[vaultId] = normalized
             await this.loadVaultsOnly()
             await this.selectVault(vaultId)
             return vaultId
@@ -109,12 +185,14 @@ export const useVaultStore = defineStore('vault', {
         async loadVaultsOnly(): Promise<void> {
             const response = await vaultApi.listVaults()
             this.vaults = response.vaults
+            await this.decryptVaultNames()
         },
 
         async deleteVault(vaultId: string): Promise<void> {
             await vaultApi.deleteVault(vaultId)
             this.vaults = this.vaults.filter((v) => v.vaultId !== vaultId)
             delete this.itemsByVault[vaultId]
+            delete this.vaultNames[vaultId]
             if (this.activeVaultId === vaultId) {
                 this.activeVaultId = null
             }

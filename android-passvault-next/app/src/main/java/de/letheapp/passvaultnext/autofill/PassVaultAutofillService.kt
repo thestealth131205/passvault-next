@@ -67,8 +67,10 @@ class PassVaultAutofillService : AutofillService() {
             return
         }
 
+        // Nur Logins (Apps/Webseiten) — Pins, Notizen und Passkey-Einträge werden nie
+        // per Autofill angeboten (docs/crypto-spec.md Abschnitt 7.1).
         val matchingItems = vaultRepository.state.value.decryptedItems.values.filter { item ->
-            matchesDomain(item, fields.domainOrPackage)
+            item.resolvedCategory.isAutofillCandidate && matchesDomain(item, fields.domainOrPackage)
         }
 
         val saveInfo = buildSaveInfo(fields)

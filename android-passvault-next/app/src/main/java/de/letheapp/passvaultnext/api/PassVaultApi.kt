@@ -34,6 +34,9 @@ interface PassVaultApi {
     @POST("api/v1/vaults")
     suspend fun createVault(@Body body: CreateVaultRequest): CreateVaultResponse
 
+    @PUT("api/v1/vaults/{vaultId}")
+    suspend fun renameVault(@Path("vaultId") vaultId: String, @Body body: RenameVaultRequest): RenameVaultResponse
+
     @DELETE("api/v1/vaults/{vaultId}")
     suspend fun deleteVault(@Path("vaultId") vaultId: String): DeleteVaultResponse
 

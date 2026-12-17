@@ -249,6 +249,24 @@ verworfen. Das verhindert, dass ein Server (oder ein Angreifer mit Schreibzugrif
 Datenbank) einen gültig verschlüsselten Blob aus Kontext A in Kontext B einspielen kann, selbst
 wenn (hypothetisch) derselbe Schlüssel beide Kontexte verschlüsseln würde.
 
+### 7.1 Eintrags-Kategorien
+
+Das Klartext-JSON eines Tresor-Eintrags trägt ein optionales Feld `category` mit einem der Werte
+`"app"`, `"website"`, `"passkey"`, `"pin"`, `"note"`. Es ist — wie alle anderen Felder — Teil des
+mit `VK` verschlüsselten Blobs; der Server erfährt die Kategorie eines Eintrags nicht.
+
+- **Abwärtskompatibilität:** Fehlt `category` oder hat sie einen unbekannten Wert, leiten Clients
+  sie ab: `url` beginnt mit `androidapp://` → `"app"`, sonst `"website"`. Bestandseinträge
+  brauchen daher keine Migration, `schemaVersion` bleibt `1`.
+- **Erhalt beim Schreiben:** Jeder Client, der einen Eintrag aktualisiert, muss `category`
+  unverändert mitschreiben (kein stilles Verwerfen unbekannter/neuer Felder).
+- **Pins und Notizen** nutzen dieselbe Struktur: `password` enthält bei `"pin"` die PIN,
+  `notes` den (beliebig langen) Freitext, strukturierte Zusatzangaben wie Telefonnummer,
+  Bankname, Kontonummer oder IBAN liegen in `customFields` (`sensitive: true` für Werte, die in
+  der UI verdeckt angezeigt werden sollen). `url`/`username` bleiben dort in der Regel leer.
+- **Autofill** (Android, Browser-Erweiterung) bietet ausschließlich Einträge der Kategorien
+  `"app"` und `"website"` an.
+
 ## 8. Nonce-Disziplin
 
 - Jede Verschlüsselung erzeugt eine **frische** 96-Bit-Nonce per CSPRNG — niemals Zähler,
@@ -575,3 +593,24 @@ UI-Meldung ("1 Eintrag gefunden" vs. "keine Einträge") zu zeigen.
   Biometrie-/Passwort-Entsperrung erfolgen, um dem System-Autofill mitzuteilen, dass ein Eintrag
   existiert; der tatsächliche Zugangsdaten-Wert wird weiterhin erst nach Entsperren entschlüsselt
   eingefügt.
+
+## 15. Tresor-Namen
+
+Tresore haben einen frei wählbaren, jederzeit änderbaren Anzeigenamen. Die `vault_id` ist davon
+unabhängig und bleibt beim Umbenennen unverändert — sie ist Teil aller AADs (VK-Blob, Einträge,
+Anhänge), eine Änderung würde jeden Blob des Tresors ungültig machen.
+
+- **Verschlüsselung:** `nameBlob = Envelope(AES-256-GCM, Schlüssel = ASK, Klartext = UTF-8(name),
+  AAD = "vault-name|v1|" + vault_id)` im Envelope-Format aus Abschnitt 7.
+- **Schlüsselwahl ASK statt VK:** Der Name gehört zur Kontoebene (wie der VK-Blob selbst) und
+  muss bei einer VK-Rotation (Abschnitt 8) nicht neu verschlüsselt werden. Beim
+  Master-Passwort-Wechsel (Abschnitt 6) bleibt ASK unverändert, `nameBlob` daher ebenfalls gültig.
+- **Länge:** maximal 200 Zeichen Klartext; der Server lehnt Envelopes über 1024 Byte ab.
+- **Speicherung:** Spalte `passvault_vaults.name_blob` (TEXT, NULL = kein Name vergeben; Clients
+  zeigen dann einen Ersatznamen wie „Mein Tresor" bzw. „Tresor <ID-Präfix>" an).
+- **API:** `GET /vaults` und `POST /auth/login` liefern `nameBlob` je Tresor mit;
+  `POST /vaults` akzeptiert optional `nameBlob`; `PUT /vaults/{vaultId}` mit
+  `{"nameBlob": "<base64>"}` benennt um (leerer String entfernt den Namen).
+- **Fehlerverhalten:** Schlägt die Entschlüsselung eines `nameBlob` fehl (manipulierter Blob,
+  falscher Kontext), verwerfen Clients nur den Namen und zeigen den Ersatznamen — der Tresor selbst
+  bleibt nutzbar.

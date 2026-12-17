@@ -10,7 +10,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.fragment.app.FragmentActivity
 import androidx.navigation.compose.NavHost
+import androidx.navigation.NavType
 import androidx.navigation.compose.composable
+import androidx.navigation.navArgument
 import androidx.navigation.compose.rememberNavController
 import de.letheapp.passvaultnext.PassVaultApplication
 import de.letheapp.passvaultnext.data.BiometricUnlockManager
@@ -22,6 +24,7 @@ import de.letheapp.passvaultnext.ui.screens.ChangePasswordScreen
 import de.letheapp.passvaultnext.ui.screens.ErrorScreen
 import de.letheapp.passvaultnext.ui.screens.ExportScreen
 import de.letheapp.passvaultnext.ui.screens.ImportScreen
+import de.letheapp.passvaultnext.crypto.ItemCategory
 import de.letheapp.passvaultnext.ui.screens.ItemEditorScreen
 import de.letheapp.passvaultnext.ui.screens.OverviewScreen
 import de.letheapp.passvaultnext.ui.screens.RegisterScreen
@@ -36,7 +39,7 @@ private const val ROUTE_OVERVIEW = "overview"
 private const val ROUTE_ADDRESS_LIST = "address_list"
 private const val ROUTE_VAULT_LIST = "vault_list"
 private const val ROUTE_CHANGE_PASSWORD = "change_password"
-private const val ROUTE_ITEM_EDITOR = "item_editor/{itemId}"
+private const val ROUTE_ITEM_EDITOR = "item_editor/{itemId}?category={category}"
 private const val ROUTE_IMPORT = "import"
 private const val ROUTE_EXPORT = "export"
 private const val NEW_ITEM_MARKER = "__new__"
@@ -153,7 +156,7 @@ fun PassVaultNavHost(app: PassVaultApplication) {
             LaunchedEffect(Unit) { vaultRepository.loadVaults() }
 
             OverviewScreen(
-                loginCount = vaultState.activeItems.size,
+                loginCount = vaultState.activeItems.count { it.second.resolvedCategory.isAutofillCandidate },
                 addressCount = 0,
                 onOpenLogins = { navController.navigate(ROUTE_VAULT_LIST) },
                 onOpenAddresses = { navController.navigate(ROUTE_ADDRESS_LIST) },
@@ -182,11 +185,14 @@ fun PassVaultNavHost(app: PassVaultApplication) {
             VaultListScreen(
                 vaults = vaultState.vaults,
                 activeVaultId = vaultState.activeVaultId,
+                vaultDisplayName = { vaultId -> vaultState.displayName(vaultId) },
                 items = vaultState.activeItems,
                 loading = vaultState.loading,
                 onSelectVault = { vaultId -> vaultRepository.selectVault(vaultId) },
-                onCreateVault = { vaultRepository.createVault() },
-                onOpenItem = { itemId -> navController.navigate("item_editor/${itemId ?: NEW_ITEM_MARKER}") },
+                onCreateVault = { name -> vaultRepository.createVault(name) },
+                onRenameVault = { vaultId, name -> vaultRepository.renameVault(vaultId, name) },
+                onOpenItem = { itemId -> navController.navigate("item_editor/$itemId") },
+                onNewItem = { category -> navController.navigate("item_editor/$NEW_ITEM_MARKER?category=${category.wireValue}") },
                 onDeleteItem = { itemId -> vaultRepository.deleteItem(itemId) },
                 onLock = {
                     session.lock()
@@ -232,8 +238,19 @@ fun PassVaultNavHost(app: PassVaultApplication) {
             )
         }
 
-        composable(ROUTE_ITEM_EDITOR) { backStackEntry ->
+        composable(
+            ROUTE_ITEM_EDITOR,
+            arguments = listOf(
+                navArgument("itemId") { type = NavType.StringType },
+                navArgument("category") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+            ),
+        ) { backStackEntry ->
             val itemId = backStackEntry.arguments?.getString("itemId")
+            val initialCategory = ItemCategory.fromWireValue(backStackEntry.arguments?.getString("category"))
             val vaultRepository = app.vaultRepository ?: return@composable
             val vaultState by vaultRepository.state.collectAsState()
             val isNewItem = itemId == null || itemId == NEW_ITEM_MARKER
@@ -243,6 +260,7 @@ fun PassVaultNavHost(app: PassVaultApplication) {
             ItemEditorScreen(
                 existingItemId = existingItemId,
                 existingItem = existingItem,
+                initialCategory = initialCategory,
                 attachments = existingItemId?.let { vaultState.attachmentsByItem[it] } ?: emptyList(),
                 onSave = { item ->
                     if (existingItem == null || itemId == null || itemId == NEW_ITEM_MARKER) {

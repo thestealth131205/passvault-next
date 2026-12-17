@@ -4,8 +4,10 @@ import {
     aadAttachment,
     aadItem,
     aadVaultKey,
+    aadVaultName,
     HKDF_INFO_AUTH_KEY_V1,
     HKDF_INFO_WRAP_KEY_V1,
+    ITEM_SCHEMA_VERSION,
     KDF_VERSION_1,
     KEY_LENGTH,
     USER_SALT_LENGTH,
@@ -153,6 +155,21 @@ export async function buildNewVault(
     return { vkBlob: bytesToBase64(vkEnvelope), vk }
 }
 
+/**
+ * Verschlüsselt den Anzeigenamen eines Tresors (Abschnitt 15) mit `ask`. Klartext ist der
+ * UTF-8-kodierte Name; die AAD bindet den Blob an die unveränderliche `vaultId`.
+ */
+export async function encryptVaultName(ask: Uint8Array<ArrayBuffer>, vaultId: string, name: string): Promise<string> {
+    const envelope = await encryptToEnvelope(ask, utf8ToBytes(name), aadVaultName(vaultId))
+    return bytesToBase64(envelope)
+}
+
+/** Entschlüsselt einen Tresor-Namen-Blob (Abschnitt 15). */
+export async function decryptVaultName(ask: Uint8Array<ArrayBuffer>, vaultId: string, nameBlobBase64: string): Promise<string> {
+    const plaintext = await decryptEnvelope(ask, base64ToBytes(nameBlobBase64), aadVaultName(vaultId))
+    return bytesToUtf8(plaintext)
+}
+
 /** Verschlüsselt einen Tresor-Eintrag (Abschnitt 7) als JSON-Klartext mit `vk`. */
 export async function encryptItem(
     vk: Uint8Array<ArrayBuffer>,
@@ -174,7 +191,26 @@ export async function decryptItem(
 ): Promise<ItemPlaintext> {
     const envelope = base64ToBytes(blobBase64)
     const plaintext = await decryptEnvelope(vk, envelope, aadItem(vaultId, itemId))
-    return JSON.parse(bytesToUtf8(plaintext)) as ItemPlaintext
+    return normalizeItemPlaintext(JSON.parse(bytesToUtf8(plaintext)) as Partial<ItemPlaintext>)
+}
+
+/**
+ * Füllt fehlende Felder mit Defaults auf. Ältere Android-Versionen (< 0.4.0) haben Felder mit
+ * Default-Wert (`schemaVersion`, `customFields`) nicht ins Klartext-JSON geschrieben — ohne diese
+ * Normalisierung würden Suche/Editor an `undefined` scheitern. Unbekannte Felder bleiben erhalten.
+ */
+function normalizeItemPlaintext(raw: Partial<ItemPlaintext>): ItemPlaintext {
+    return {
+        ...raw,
+        schemaVersion: raw.schemaVersion ?? ITEM_SCHEMA_VERSION,
+        title: raw.title ?? '',
+        username: raw.username ?? '',
+        password: raw.password ?? '',
+        url: raw.url ?? '',
+        notes: raw.notes ?? '',
+        totpSecret: raw.totpSecret ?? '',
+        customFields: Array.isArray(raw.customFields) ? raw.customFields : [],
+    }
 }
 
 /** Verschlüsselt einen Dateianhang (Abschnitt 7) als JSON-Klartext mit `vk`. */

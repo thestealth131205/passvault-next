@@ -1,7 +1,7 @@
 {
     "name": "passvault_next",
     "description": "PassVault Next — Vue 3 + TypeScript Frontend der Nextcloud-Server-App",
-    "version": "0.1.1",
+    "version": "0.2.0",
     "license": "MIT",
     "private": true,
     "type": "module",
@@ -14,9 +14,10 @@
         "typecheck": "vue-tsc --noEmit"
     },
     "dependencies": {
+        "@mdi/js": "^7.4.47",
         "@nextcloud/auth": "^2.3.0",
-        "@nextcloud/browserslist-config": "^3.1.2",
         "@nextcloud/axios": "^2.5.0",
+        "@nextcloud/browserslist-config": "^3.1.2",
         "@nextcloud/dialogs": "^8.0.0",
         "@nextcloud/initial-state": "^2.2.0",
         "@nextcloud/l10n": "^3.1.0",

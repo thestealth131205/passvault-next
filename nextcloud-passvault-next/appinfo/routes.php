@@ -23,6 +23,7 @@ return [
 
         ['name' => 'vault#index', 'url' => '/api/v1/vaults', 'verb' => 'GET'],
         ['name' => 'vault#create', 'url' => '/api/v1/vaults', 'verb' => 'POST'],
+        ['name' => 'vault#update', 'url' => '/api/v1/vaults/{vaultId}', 'verb' => 'PUT'],
         ['name' => 'vault#destroy', 'url' => '/api/v1/vaults/{vaultId}', 'verb' => 'DELETE'],
         ['name' => 'vault#rotateKey', 'url' => '/api/v1/vaults/{vaultId}/rotate-key', 'verb' => 'POST'],
 

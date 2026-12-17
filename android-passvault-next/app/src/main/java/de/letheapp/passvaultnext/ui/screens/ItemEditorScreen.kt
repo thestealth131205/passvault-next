@@ -6,11 +6,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -18,11 +17,14 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -31,6 +33,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,12 +41,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import de.letheapp.passvaultnext.api.AttachmentMetaDto
+import de.letheapp.passvaultnext.crypto.ItemCategory
+import de.letheapp.passvaultnext.crypto.ItemCustomField
 import de.letheapp.passvaultnext.crypto.ItemPlaintext
 import de.letheapp.passvaultnext.crypto.PasswordGenerator
 import de.letheapp.passvaultnext.data.DecryptedAttachment
+import de.letheapp.passvaultnext.ui.ui
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -56,12 +64,18 @@ import java.util.Locale
  * Die Anhänge-Sektion ist nur für bereits gespeicherte Einträge sichtbar ([existingItemId] !=
  * null) — ein neuer, noch nicht gespeicherter Eintrag hat keine `itemId`, gegen die ein Anhang
  * verschlüsselt (AAD enthält `itemId`, Abschnitt 7) werden könnte.
+ *
+ * Die angezeigten Felder richten sich nach der Kategorie (Abschnitt 7.1, siehe [ui]): Pins und
+ * Notizen haben kein URL-Feld, dafür ein großes Textfeld und Vorlagen für Zusatzfelder wie
+ * Telefonnummer, Bankname oder Kontonummer. Ausgeblendete Felder behalten ihren Wert.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ItemEditorScreen(
     existingItemId: String?,
     existingItem: ItemPlaintext?,
+    /** Kategorie für Neuanlagen (Auswahl aus dem Plus-Menü). */
+    initialCategory: ItemCategory?,
     attachments: List<AttachmentMetaDto>,
     onSave: suspend (ItemPlaintext) -> Unit,
     onCancel: () -> Unit,
@@ -70,6 +84,12 @@ fun ItemEditorScreen(
     onDownloadAttachment: suspend (attachmentId: String) -> DecryptedAttachment,
     onDeleteAttachment: suspend (attachmentId: String) -> Unit,
 ) {
+    var category by remember {
+        mutableStateOf(existingItem?.resolvedCategory ?: initialCategory ?: ItemCategory.WEBSITE)
+    }
+    val customFields = remember {
+        mutableStateListOf<ItemCustomField>().apply { addAll(existingItem?.customFields ?: emptyList()) }
+    }
     var title by remember { mutableStateOf(existingItem?.title ?: "") }
     var username by remember { mutableStateOf(existingItem?.username ?: "") }
     var password by remember { mutableStateOf(existingItem?.password ?: "") }
@@ -80,8 +100,10 @@ fun ItemEditorScreen(
     var isUploading by remember { mutableStateOf(false) }
     var attachmentError by remember { mutableStateOf("") }
     var pendingDownload by remember { mutableStateOf<DecryptedAttachment?>(null) }
+    var saveError by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val ui = category.ui
 
     LaunchedEffect(existingItemId) {
         if (existingItemId != null) {
@@ -131,7 +153,7 @@ fun ItemEditorScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (existingItem == null) "Neuer Eintrag" else "Eintrag bearbeiten") },
+                title = { Text(if (existingItem == null) "Neu: ${category.singular}" else "${category.singular} bearbeiten") },
                 navigationIcon = {
                     TextButton(onClick = onCancel) { Text("Abbrechen") }
                 },
@@ -145,71 +167,141 @@ fun ItemEditorScreen(
                 .padding(16.dp)
                 .verticalScroll(rememberScrollState()),
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (option in ItemCategory.entries) {
+                    FilterChip(
+                        selected = category == option,
+                        onClick = { category = option },
+                        label = { Text(option.singular) },
+                        leadingIcon = { Icon(option.ui.icon, contentDescription = null) },
+                    )
+                }
+            }
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it },
                 label = { Text("Titel") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-            )
-            OutlinedTextField(
-                value = username,
-                onValueChange = { username = it },
-                label = { Text("Benutzername") },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 singleLine = true,
             )
-            Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (ui.showUsername) {
                 OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("Passwort") },
-                    modifier = Modifier.weight(1f),
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text(ui.usernameLabel) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
                 )
-                TextButton(onClick = { password = PasswordGenerator.generate(PasswordGenerator.Options(length = 20)) }) {
-                    Text("Generieren")
+            }
+            if (ui.showPassword) {
+                Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text(ui.passwordLabel) },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = if (category == ItemCategory.PIN) {
+                            KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
+                        } else {
+                            KeyboardOptions(keyboardType = KeyboardType.Password)
+                        },
+                    )
+                    if (category != ItemCategory.PIN) {
+                        TextButton(onClick = { password = PasswordGenerator.generate(PasswordGenerator.Options(length = 20)) }) {
+                            Text("Generieren")
+                        }
+                    }
                 }
             }
-            OutlinedTextField(
-                value = url,
-                onValueChange = { url = it },
-                label = { Text("URL") },
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                singleLine = true,
-            )
-            OutlinedTextField(
-                value = totpSecret,
-                onValueChange = { totpSecret = it },
-                label = { Text("TOTP-Secret (optional)") },
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                singleLine = true,
-            )
+            if (ui.showUrl) {
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text(ui.urlLabel) },
+                    placeholder = { Text(ui.urlPlaceholder) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    singleLine = true,
+                )
+            }
+            if (ui.showTotp) {
+                OutlinedTextField(
+                    value = totpSecret,
+                    onValueChange = { totpSecret = it },
+                    label = { Text("TOTP-Secret (optional)") },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    singleLine = true,
+                )
+            }
             OutlinedTextField(
                 value = notes,
                 onValueChange = { notes = it },
-                label = { Text("Notizen") },
+                label = { Text(ui.notesLabel) },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                minLines = 3,
+                minLines = ui.notesMinLines,
             )
+
+            Text(
+                text = "Zusätzliche Felder",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(top = 16.dp),
+            )
+            customFields.forEachIndexed { index, field ->
+                CustomFieldRow(
+                    field = field,
+                    onChange = { customFields[index] = it },
+                    onRemove = { customFields.removeAt(index) },
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for ((label, sensitive) in ui.fieldTemplates) {
+                    OutlinedButton(onClick = { customFields.add(ItemCustomField(label = label, value = "", sensitive = sensitive)) }) {
+                        Text("+ $label")
+                    }
+                }
+                TextButton(onClick = { customFields.add(ItemCustomField(label = "", value = "", sensitive = false)) }) {
+                    Text("+ Eigenes Feld")
+                }
+            }
+
+            if (saveError.isNotBlank()) {
+                Text(
+                    text = saveError,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
 
             Button(
                 onClick = {
                     isSaving = true
+                    saveError = ""
                     scope.launch {
-                        onSave(
-                            ItemPlaintext(
-                                title = title,
-                                username = username,
-                                password = password,
-                                url = url,
-                                notes = notes,
-                                totpSecret = totpSecret,
-                                customFields = existingItem?.customFields ?: emptyList(),
-                            ),
-                        )
-                        isSaving = false
+                        try {
+                            onSave(
+                                ItemPlaintext(
+                                    category = category.wireValue,
+                                    title = title,
+                                    username = username,
+                                    password = password,
+                                    url = url,
+                                    notes = notes,
+                                    totpSecret = totpSecret,
+                                    customFields = customFields.toList(),
+                                ),
+                            )
+                        } catch (e: Exception) {
+                            saveError = e.message ?: "Speichern fehlgeschlagen."
+                        } finally {
+                            isSaving = false
+                        }
                     }
                 },
                 enabled = !isSaving && title.isNotBlank(),
@@ -237,8 +329,10 @@ fun ItemEditorScreen(
                         modifier = Modifier.padding(top = 8.dp),
                     )
                 } else {
-                    LazyColumn(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                        items(attachments, key = { it.attachmentId }) { attachment ->
+                    // Kein LazyColumn: verschachtelt in verticalScroll würde es mit unendlicher
+                    // Höhe gemessen und abstürzen.
+                    Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                        for (attachment in attachments) {
                             AttachmentRow(
                                 attachment = attachment,
                                 onDownload = {
@@ -274,6 +368,36 @@ fun ItemEditorScreen(
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 ) {
                     Text(if (isUploading) "Lädt hoch …" else "Datei anhängen")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomFieldRow(field: ItemCustomField, onChange: (ItemCustomField) -> Unit, onRemove: () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+            OutlinedTextField(
+                value = field.label,
+                onValueChange = { onChange(field.copy(label = it)) },
+                label = { Text("Feldname") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+            OutlinedTextField(
+                value = field.value,
+                onValueChange = { onChange(field.copy(value = it)) },
+                label = { Text("Wert") },
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                visualTransformation = if (field.sensitive) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+                singleLine = field.sensitive,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = field.sensitive, onCheckedChange = { onChange(field.copy(sensitive = it)) })
+                Text("Verdeckt", modifier = Modifier.weight(1f))
+                IconButton(onClick = onRemove) {
+                    Icon(Icons.Filled.Delete, contentDescription = "Feld entfernen")
                 }
             }
         }

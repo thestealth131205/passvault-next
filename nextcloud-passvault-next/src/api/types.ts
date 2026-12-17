@@ -13,7 +13,7 @@ export interface RegisterRequest {
     kdfParams: { m: number; t: number; p: number }
     ak: string
     askBlob: string
-    vault: { vaultId: string; vkBlob: string }
+    vault: { vaultId: string; vkBlob: string; nameBlob?: string }
 }
 
 export interface RegisterResponse {
@@ -27,7 +27,7 @@ export interface LoginRequest {
 
 export interface LoginResponse {
     askBlob: string
-    vaults: Array<{ vaultId: string; vkBlob: string }>
+    vaults: Array<{ vaultId: string; vkBlob: string; nameBlob?: string | null }>
 }
 
 export interface ChangePasswordRequest {
@@ -42,6 +42,7 @@ export interface ChangePasswordRequest {
 export interface VaultDto {
     vaultId: string
     vkBlob: string
+    nameBlob: string | null
     encCount: number
     createdAt: number
     updatedAt: number

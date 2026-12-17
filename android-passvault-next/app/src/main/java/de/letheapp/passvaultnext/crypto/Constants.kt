@@ -41,6 +41,12 @@ object Constants {
     fun aadAttachment(vaultId: String, itemId: String, attachmentId: String): ByteArray =
         "attachment|v1|$vaultId|$itemId|$attachmentId".toByteArray(Charsets.UTF_8)
 
+    /** Abschnitt 15: AAD für den ASK-verschlüsselten Tresor-Namen. */
+    fun aadVaultName(vaultId: String): ByteArray = "vault-name|v1|$vaultId".toByteArray(Charsets.UTF_8)
+
+    /** Abschnitt 15: maximale Länge eines Tresor-Namens in Zeichen. */
+    const val VAULT_NAME_MAX_LENGTH = 200
+
     /** Abschnitt 8: harte Obergrenze an Verschlüsselungsvorgängen je VK, bevor rotiert werden muss. */
     const val VK_ENCRYPTION_LIMIT = 1 shl 20
 

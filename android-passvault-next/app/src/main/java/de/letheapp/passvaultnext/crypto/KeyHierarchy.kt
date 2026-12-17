@@ -51,7 +51,15 @@ data class RotationAttachmentInput(val attachmentId: String, val itemId: String,
  * Gegenstück mit identischer Semantik (Byte-Layout, AAD, Info-Strings).
  */
 object KeyHierarchy {
-    private val json = Json { ignoreUnknownKeys = true }
+    /**
+     * `encodeDefaults = true`: Felder mit Default-Wert (`schemaVersion`, `category`,
+     * `customFields`) müssen trotzdem im Klartext-JSON stehen — Vue und Browser-Erweiterung
+     * erwarten das vollständige Schema aus Abschnitt 7.
+     */
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
 
     /** Leitet `MK`, `AK`, `AWK` aus Passwort und `userSalt` ab (Abschnitt 3/4, Schritte 2-4). */
     fun deriveLoginKeys(password: CharArray, userSalt: ByteArray, kdfParams: KdfParams): LoginKeys {
@@ -136,6 +144,19 @@ object KeyHierarchy {
         val vk = SecureBytes.randomBytes(Constants.KEY_LENGTH)
         val vkBlob = AesGcm.encryptToEnvelope(ask, vk, Constants.aadVaultKey(vaultId))
         return vkBlob to vk
+    }
+
+    /**
+     * Verschlüsselt den Anzeigenamen eines Tresors (Abschnitt 15) mit `ask`. Klartext ist der
+     * UTF-8-kodierte Name, die AAD bindet den Blob an die unveränderliche `vaultId`.
+     */
+    fun encryptVaultName(ask: ByteArray, vaultId: String, name: String): ByteArray =
+        AesGcm.encryptToEnvelope(ask, name.toByteArray(Charsets.UTF_8), Constants.aadVaultName(vaultId))
+
+    /** Entschlüsselt einen Tresor-Namen-Blob (Abschnitt 15). */
+    fun decryptVaultName(ask: ByteArray, vaultId: String, nameBlob: ByteArray): String {
+        val plaintext = AesGcm.decryptEnvelope(ask, nameBlob, Constants.aadVaultName(vaultId))
+        return String(plaintext, Charsets.UTF_8)
     }
 
     /** Verschlüsselt einen Tresor-Eintrag (Abschnitt 7) als JSON-Klartext mit `vk`. */

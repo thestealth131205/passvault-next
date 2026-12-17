@@ -46,6 +46,14 @@ export function aadAttachment(vaultId: string, itemId: string, attachmentId: str
     return `attachment|v1|${vaultId}|${itemId}|${attachmentId}`
 }
 
+/** Abschnitt 15: AAD für den ASK-verschlüsselten Tresor-Namen. */
+export function aadVaultName(vaultId: string): string {
+    return `vault-name|v1|${vaultId}`
+}
+
+/** Abschnitt 15: maximale Länge eines Tresor-Namens in Zeichen. */
+export const VAULT_NAME_MAX_LENGTH = 200
+
 /** Abschnitt 7: Klartext-Schema eines Tresor-Eintrags. */
 export const ITEM_SCHEMA_VERSION = 1
 
@@ -55,8 +63,54 @@ export interface ItemCustomField {
     sensitive: boolean
 }
 
+/**
+ * Abschnitt 7.1: Kategorie eines Eintrags. Liegt ausschließlich im verschlüsselten Klartext-JSON
+ * (der Server sieht sie nie). Fehlt das Feld (Einträge vor Einführung der Kategorien), wird sie
+ * über `resolveItemCategory()` abgeleitet.
+ */
+export type ItemCategory = 'app' | 'website' | 'passkey' | 'pin' | 'note'
+
+export const ITEM_CATEGORIES: readonly ItemCategory[] = ['app', 'website', 'passkey', 'pin', 'note'] as const
+
+export const ITEM_CATEGORY_LABELS: Record<ItemCategory, string> = {
+    app: 'Apps',
+    website: 'Webseiten',
+    passkey: 'Passkeys',
+    pin: 'Pins',
+    note: 'Notizen',
+}
+
+/** Singular-Bezeichnung für Menüeinträge wie "Neue(r) …". */
+export const ITEM_CATEGORY_SINGULAR: Record<ItemCategory, string> = {
+    app: 'App',
+    website: 'Webseite',
+    passkey: 'Passkey',
+    pin: 'Pin',
+    note: 'Notiz',
+}
+
+/** Präfix, mit dem Android-App-Einträge ihre Paket-ID im `url`-Feld ablegen. */
+export const ANDROID_APP_URL_PREFIX = 'androidapp://'
+
+/**
+ * Leitet die Kategorie eines Eintrags ab (Abschnitt 7.1): ein gültiges `category`-Feld gewinnt,
+ * sonst gilt `androidapp://…` als App und alles andere als Webseite — so bleiben Bestandseinträge
+ * ohne Migration korrekt einsortiert.
+ */
+export function resolveItemCategory(item: Pick<ItemPlaintext, 'category' | 'url'>): ItemCategory {
+    if (item.category && (ITEM_CATEGORIES as readonly string[]).includes(item.category)) {
+        return item.category
+    }
+    if (item.url.toLowerCase().startsWith(ANDROID_APP_URL_PREFIX)) {
+        return 'app'
+    }
+    return 'website'
+}
+
 export interface ItemPlaintext {
     schemaVersion: number
+    /** Abschnitt 7.1 — optional für Abwärtskompatibilität mit älteren Einträgen. */
+    category?: ItemCategory
     title: string
     username: string
     password: string

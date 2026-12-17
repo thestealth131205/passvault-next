@@ -1,7 +1,7 @@
 import { Session } from './session'
 import { ApiException } from '@/api/errors'
 import { generatePassword, DEFAULT_PASSWORD_OPTIONS } from '@/crypto/passwordGenerator'
-import { emptyItemPlaintext, type ItemPlaintext } from '@/crypto/constants'
+import { emptyItemPlaintext, isAutofillCandidate, type ItemPlaintext } from '@/crypto/constants'
 import { extractHostname, extractRegistrableDomain, hostsMatch } from '@/shared/domain'
 import { loadSettings, onSettingsChanged, type ExtensionSettings } from '@/shared/settings'
 import { base64UrlToBytes } from '@/crypto/encoding'
@@ -166,6 +166,8 @@ async function handleRequest(request: BackgroundRequest, tabId: number | null, o
         case 'FIND_ITEMS_FOR_DOMAIN': {
             const all = session.listAllDecryptedItems()
             return all.filter((entry) => {
+                // Pins, Notizen und Passkey-Notizen nie per Autofill anbieten (Abschnitt 7.1).
+                if (!isAutofillCandidate(entry.item)) return false
                 const itemHost = extractHostname(entry.item.url)
                 return itemHost !== null && hostsMatch(itemHost, request.hostname)
             }) satisfies VaultItemSummary[]
@@ -220,7 +222,8 @@ async function handleRequest(request: BackgroundRequest, tabId: number | null, o
                 .find((entry) => {
                     const itemHost = extractHostname(entry.item.url)
                     return (
-                        itemHost !== null
+                        isAutofillCandidate(entry.item)
+                        && itemHost !== null
                         && hostsMatch(itemHost, request.hostname)
                         && entry.item.username === request.username
                     )

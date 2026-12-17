@@ -58,6 +58,10 @@ class PassVaultCredentialProviderService : CredentialProviderService() {
             when (option) {
                 is BeginGetPasswordOption -> {
                     for ((itemId, item) in vaultRepository.state.value.decryptedItems) {
+                        // Nur Logins anbieten (Abschnitt 7.1) — keine Pins/Notizen/Passkey-Notizen.
+                        if (!item.resolvedCategory.isAutofillCandidate || item.password.isEmpty()) {
+                            continue
+                        }
                         val pendingIntent = GetPasswordCredentialActivity.buildPendingIntent(this, itemId)
                         val entry = PasswordCredentialEntry.Builder(
                             this,

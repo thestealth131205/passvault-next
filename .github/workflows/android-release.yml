@@ -7,6 +7,7 @@ on:
     paths:
       - "android-passvault-next/**"
       - "browser-extension-passvault-next/**"
+      - "nextcloud-passvault-next/**"
       - ".github/workflows/android-release.yml"
     tags:
       - "android-v*"
@@ -141,3 +142,67 @@ jobs:
           tag_name: ${{ needs.build-signed-release.outputs.tag }}
           prerelease: ${{ needs.build-signed-release.outputs.prerelease }}
           files: browser-extension-passvault-next/passvault-next-browser-extension.zip
+
+  build-nextcloud-app:
+    needs: build-signed-release
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: nextcloud-passvault-next
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.1"
+          tools: composer
+
+      - name: Install PHP dependencies
+        run: composer install --no-dev --optimize-autoloader
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: nextcloud-passvault-next/package-lock.json
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Package app as zip
+        run: |
+          mkdir -p /tmp/passvault_next_package/passvault_next
+          rsync -a \
+            --exclude node_modules \
+            --exclude src \
+            --exclude .eslintrc.cjs \
+            --exclude tsconfig.json \
+            --exclude vite.config.ts \
+            --exclude package.json \
+            --exclude package-lock.json \
+            --exclude composer.json \
+            --exclude composer.lock \
+            ./ /tmp/passvault_next_package/passvault_next/
+          cd /tmp/passvault_next_package
+          zip -r "$GITHUB_WORKSPACE/nextcloud-passvault-next/passvault-next-nextcloud-app.zip" passvault_next
+
+      - name: Upload Nextcloud app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: passvault-next-nextcloud-app
+          path: nextcloud-passvault-next/passvault-next-nextcloud-app.zip
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Attach Nextcloud app zip to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.build-signed-release.outputs.tag }}
+          prerelease: ${{ needs.build-signed-release.outputs.prerelease }}
+          files: nextcloud-passvault-next/passvault-next-nextcloud-app.zip

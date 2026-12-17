@@ -62,6 +62,7 @@ class VaultController extends Controller {
             static fn (Vault $v): array => [
                 'vaultId' => $v->getVaultId(),
                 'vkBlob' => $v->getVkBlob(),
+                'nameBlob' => $v->getNameBlob(),
                 'encCount' => $v->getEncCount(),
                 'createdAt' => $v->getCreatedAt(),
                 'updatedAt' => $v->getUpdatedAt(),
@@ -77,9 +78,13 @@ class VaultController extends Controller {
      * (AAD `"vault-key|v1|<vaultId>"`, siehe Abschnitt 3/7) — der Server sieht den VK nie im
      * Klartext.
      *
-     * Erwarteter Request-Body: {"vaultId": "<string>", "vkBlob": "<base64 Envelope, 32 Byte>"}
+     * Erwarteter Request-Body:
+     * {"vaultId": "<string>", "vkBlob": "<base64 Envelope, 32 Byte>", "nameBlob": "<optional, base64 Envelope>"}
+     *
+     * `nameBlob` ist der mit ASK verschlüsselte Anzeigename (Abschnitt 15, AAD
+     * `"vault-name|v1|<vaultId>"`).
      */
-    public function create(string $vaultId = '', string $vkBlob = ''): JSONResponse {
+    public function create(string $vaultId = '', string $vkBlob = '', ?string $nameBlob = null): JSONResponse {
         $userId = $this->requireUserId();
 
         if ($vaultId === '') {
@@ -95,6 +100,7 @@ class VaultController extends Controller {
 
         try {
             $vkBlobRaw = $this->crypto->decodeFixedEnvelope($vkBlob, CryptoService::AUTH_KEY_LENGTH, 'vkBlob');
+            $nameBlobRaw = ($nameBlob === null || $nameBlob === '') ? null : $this->decodeNameBlob($nameBlob);
         } catch (ValidationException $e) {
             return new JSONResponse(['error' => 'invalid_request', 'message' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
         }
@@ -104,6 +110,7 @@ class VaultController extends Controller {
         $vault->setVaultId($vaultId);
         $vault->setUserId($userId);
         $vault->setVkBlob(base64_encode($vkBlobRaw));
+        $vault->setNameBlob($nameBlobRaw === null ? null : base64_encode($nameBlobRaw));
         $vault->setEncCount(0);
         $vault->setCreatedAt($now);
         $vault->setUpdatedAt($now);
@@ -111,6 +118,41 @@ class VaultController extends Controller {
         $this->vaultMapper->insert($vault);
 
         return new JSONResponse(['vaultId' => $vaultId, 'createdAt' => $now], Http::STATUS_CREATED);
+    }
+
+    /**
+     * Benennt einen Tresor um (Abschnitt 15). Ersetzt ausschließlich `name_blob` — `vault_id`,
+     * `vk_blob`, alle Einträge und Anhänge bleiben unverändert. Der neue Name wird clientseitig mit
+     * dem ASK verschlüsselt (AAD `"vault-name|v1|<vaultId>"`), der Server sieht ihn nie im
+     * Klartext. Ein leerer `nameBlob` entfernt den Namen wieder (Clients zeigen dann einen
+     * Ersatznamen an).
+     *
+     * Erwarteter Request-Body: {"nameBlob": "<base64 Envelope>" | ""}
+     */
+    public function update(string $vaultId, string $nameBlob = ''): JSONResponse {
+        $userId = $this->requireUserId();
+
+        $vault = $this->findOwnedVault($vaultId, $userId);
+        if ($vault === null) {
+            return new JSONResponse(['error' => 'not_found'], Http::STATUS_NOT_FOUND);
+        }
+
+        try {
+            $nameBlobRaw = $nameBlob === '' ? null : $this->decodeNameBlob($nameBlob);
+        } catch (ValidationException $e) {
+            return new JSONResponse(['error' => 'invalid_request', 'message' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
+        }
+
+        $now = $this->timeFactory->getTime();
+        $vault->setNameBlob($nameBlobRaw === null ? null : base64_encode($nameBlobRaw));
+        $vault->setUpdatedAt($now);
+        $this->vaultMapper->update($vault);
+
+        return new JSONResponse([
+            'vaultId' => $vaultId,
+            'nameBlob' => $vault->getNameBlob(),
+            'updatedAt' => $now,
+        ]);
     }
 
     /**
@@ -254,6 +296,18 @@ class VaultController extends Controller {
         }
 
         return new JSONResponse(['rotated' => true, 'vaultId' => $vaultId, 'encCount' => 0]);
+    }
+
+    /**
+     * @throws ValidationException
+     */
+    private function decodeNameBlob(string $nameBlob): string {
+        $raw = $this->crypto->decodeVariableEnvelope($nameBlob, 'nameBlob');
+        if (\strlen($raw) > CryptoService::VAULT_NAME_MAX_ENVELOPE_LENGTH) {
+            throw new ValidationException(sprintf('nameBlob überschreitet die Maximallänge von %d Byte', CryptoService::VAULT_NAME_MAX_ENVELOPE_LENGTH));
+        }
+
+        return $raw;
     }
 
     private function findOwnedVault(string $vaultId, string $userId): ?Vault {

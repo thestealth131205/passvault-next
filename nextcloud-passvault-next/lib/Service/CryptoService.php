@@ -46,6 +46,12 @@ final class CryptoService {
      */
     public const ATTACHMENT_MAX_ENVELOPE_LENGTH = 25 * 1024 * 1024;
 
+    /**
+     * Obergrenze für den verschlüsselten Tresor-Namen (Abschnitt 15): Klartext max. 200 Zeichen
+     * UTF-8 (≤ 800 Byte) plus Envelope-Overhead — großzügig auf 1 KiB gerundet.
+     */
+    public const VAULT_NAME_MAX_ENVELOPE_LENGTH = 1024;
+
     public function randomBytes(int $length): string {
         return random_bytes($length);
     }

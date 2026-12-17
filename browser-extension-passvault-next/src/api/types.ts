@@ -63,6 +63,8 @@ export interface ChangePasswordResponse {
 export interface VaultDto {
     vaultId: string
     vkBlob: string
+    /** Abschnitt 15: ASK-verschlüsselter Tresor-Name (in der Erweiterung derzeit nicht angezeigt). */
+    nameBlob?: string | null
     encCount: number
     createdAt: number
     updatedAt: number

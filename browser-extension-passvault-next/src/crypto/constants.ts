@@ -61,8 +61,31 @@ export interface ItemCustomField {
     sensitive: boolean
 }
 
+/**
+ * Abschnitt 7.1: Kategorie eines Eintrags — identisch zum Nextcloud-Frontend und zur Android-App.
+ * Fehlt das Feld (ältere Einträge), wird sie über `resolveItemCategory()` abgeleitet.
+ */
+export type ItemCategory = 'app' | 'website' | 'passkey' | 'pin' | 'note'
+
+const ITEM_CATEGORIES: readonly string[] = ['app', 'website', 'passkey', 'pin', 'note']
+
+export function resolveItemCategory(item: Pick<ItemPlaintext, 'category' | 'url'>): ItemCategory {
+    if (item.category && ITEM_CATEGORIES.includes(item.category)) {
+        return item.category
+    }
+    return item.url.toLowerCase().startsWith('androidapp://') ? 'app' : 'website'
+}
+
+/** Nur Logins (Apps/Webseiten) werden per Autofill angeboten (Abschnitt 7.1). */
+export function isAutofillCandidate(item: Pick<ItemPlaintext, 'category' | 'url'>): boolean {
+    const category = resolveItemCategory(item)
+    return category === 'app' || category === 'website'
+}
+
 export interface ItemPlaintext {
     schemaVersion: number
+    /** Abschnitt 7.1 — beim Aktualisieren immer unverändert mitschreiben. */
+    category?: ItemCategory
     title: string
     username: string
     password: string
@@ -76,6 +99,7 @@ export interface ItemPlaintext {
 export function emptyItemPlaintext(): ItemPlaintext {
     return {
         schemaVersion: ITEM_SCHEMA_VERSION,
+        category: 'website',
         title: '',
         username: '',
         password: '',

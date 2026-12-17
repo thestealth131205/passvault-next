@@ -77,6 +77,7 @@ export function parseImportCsv(text: string): ImportParseResult {
             rowIndex: index,
             item: {
                 schemaVersion: ITEM_SCHEMA_VERSION,
+                category: 'website',
                 title,
                 username: columns.username !== -1 ? (row[columns.username] ?? '').trim() : '',
                 password: columns.password !== -1 ? (row[columns.password] ?? '') : '',

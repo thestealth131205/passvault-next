@@ -7,6 +7,7 @@ import de.letheapp.passvaultnext.api.CreateItemRequest
 import de.letheapp.passvaultnext.api.CreateVaultRequest
 import de.letheapp.passvaultnext.api.ItemDto
 import de.letheapp.passvaultnext.api.PassVaultApi
+import de.letheapp.passvaultnext.api.RenameVaultRequest
 import de.letheapp.passvaultnext.api.RotateKeyAttachmentDto
 import de.letheapp.passvaultnext.api.RotateKeyItemDto
 import de.letheapp.passvaultnext.api.RotateKeyRequest
@@ -30,6 +31,8 @@ data class DecryptedAttachment(val fileName: String, val mimeType: String, val b
 data class VaultState(
     val vaults: List<VaultDto> = emptyList(),
     val activeVaultId: String? = null,
+    /** Entschlüsselte Tresor-Namen (Abschnitt 15), nur im RAM. */
+    val vaultNames: Map<String, String> = emptyMap(),
     val itemsByVault: Map<String, List<ItemDto>> = emptyMap(),
     val decryptedItems: Map<String, ItemPlaintext> = emptyMap(),
     val attachmentsByItem: Map<String, List<AttachmentMetaDto>> = emptyMap(),
@@ -41,6 +44,13 @@ data class VaultState(
             val items = itemsByVault[vaultId] ?: emptyList()
             return items.mapNotNull { item -> decryptedItems[item.itemId]?.let { item.itemId to it } }
         }
+
+    /** Anzeigename eines Tresors; ohne vergebenen Namen ein Ersatzname (wie im Vue-Frontend). */
+    fun displayName(vaultId: String): String {
+        vaultNames[vaultId]?.let { return it }
+        val index = vaults.indexOfFirst { it.vaultId == vaultId }
+        return if (index == 0) "Mein Tresor" else "Tresor ${vaultId.take(8)}"
+    }
 }
 
 /**
@@ -58,7 +68,7 @@ class VaultRepository(private val api: PassVaultApi, private val session: Sessio
         _state.value = _state.value.copy(loading = true)
         try {
             val response = api.listVaults()
-            _state.value = _state.value.copy(vaults = response.vaults)
+            _state.value = _state.value.copy(vaults = response.vaults, vaultNames = decryptVaultNames(response.vaults))
             val activeVaultId = _state.value.activeVaultId
             if (activeVaultId == null && response.vaults.isNotEmpty()) {
                 selectVault(response.vaults.first().vaultId)
@@ -85,11 +95,56 @@ class VaultRepository(private val api: PassVaultApi, private val session: Sessio
         }
     }
 
-    suspend fun createVault(): String {
+    /**
+     * Entschlüsselt alle vorhandenen `nameBlob`s (Abschnitt 15). Ein nicht entschlüsselbarer
+     * Name wird verworfen (Ersatzname über [VaultState.displayName]), statt das Laden abzubrechen.
+     */
+    private fun decryptVaultNames(vaults: List<VaultDto>): Map<String, String> {
         val ask = session.askOrThrow()
+        val names = mutableMapOf<String, String>()
+        for (vault in vaults) {
+            val blob = vault.nameBlob ?: continue
+            try {
+                names[vault.vaultId] = KeyHierarchy.decryptVaultName(ask, vault.vaultId, Base64Codec.decode(blob))
+            } catch (e: Exception) {
+                // Ersatzname
+            }
+        }
+        return names
+    }
+
+    private fun normalizeVaultName(name: String): String {
+        val trimmed = name.trim()
+        require(trimmed.isNotEmpty()) { "Der Tresor-Name darf nicht leer sein." }
+        require(trimmed.length <= Constants.VAULT_NAME_MAX_LENGTH) {
+            "Der Tresor-Name darf höchstens ${Constants.VAULT_NAME_MAX_LENGTH} Zeichen lang sein."
+        }
+        return trimmed
+    }
+
+    /**
+     * Benennt einen Tresor um (Abschnitt 15): nur der ASK-verschlüsselte Name wird ersetzt,
+     * `vaultId`, VK, Einträge und Anhänge bleiben unverändert.
+     */
+    suspend fun renameVault(vaultId: String, name: String) {
+        val normalized = normalizeVaultName(name)
+        val nameBlob = KeyHierarchy.encryptVaultName(session.askOrThrow(), vaultId, normalized)
+        val response = api.renameVault(vaultId, RenameVaultRequest(Base64Codec.encode(nameBlob)))
+        _state.value = _state.value.copy(
+            vaults = _state.value.vaults.map {
+                if (it.vaultId == vaultId) it.copy(nameBlob = response.nameBlob, updatedAt = response.updatedAt) else it
+            },
+            vaultNames = _state.value.vaultNames + (vaultId to normalized),
+        )
+    }
+
+    suspend fun createVault(name: String): String {
+        val ask = session.askOrThrow()
+        val normalized = normalizeVaultName(name)
         val vaultId = UUID.randomUUID().toString()
         val (vkBlob, vk) = KeyHierarchy.buildNewVault(ask, vaultId)
-        api.createVault(CreateVaultRequest(vaultId, Base64Codec.encode(vkBlob)))
+        val nameBlob = KeyHierarchy.encryptVaultName(ask, vaultId, normalized)
+        api.createVault(CreateVaultRequest(vaultId, Base64Codec.encode(vkBlob), Base64Codec.encode(nameBlob)))
         session.registerVaultKey(vaultId, vk)
         loadVaultsOnly()
         selectVault(vaultId)
@@ -97,7 +152,8 @@ class VaultRepository(private val api: PassVaultApi, private val session: Sessio
     }
 
     private suspend fun loadVaultsOnly() {
-        _state.value = _state.value.copy(vaults = api.listVaults().vaults)
+        val vaults = api.listVaults().vaults
+        _state.value = _state.value.copy(vaults = vaults, vaultNames = decryptVaultNames(vaults))
     }
 
     suspend fun deleteVault(vaultId: String) {
@@ -106,6 +162,7 @@ class VaultRepository(private val api: PassVaultApi, private val session: Sessio
         val newActiveVaultId = if (_state.value.activeVaultId == vaultId) null else _state.value.activeVaultId
         _state.value = _state.value.copy(
             vaults = _state.value.vaults.filter { it.vaultId != vaultId },
+            vaultNames = _state.value.vaultNames - vaultId,
             itemsByVault = newItemsByVault,
             activeVaultId = newActiveVaultId,
         )

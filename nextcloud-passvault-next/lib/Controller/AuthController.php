@@ -211,6 +211,7 @@ class AuthController extends Controller {
             static fn (Vault $v): array => [
                 'vaultId' => $v->getVaultId(),
                 'vkBlob' => $v->getVkBlob(),
+                'nameBlob' => $v->getNameBlob(),
             ],
             $this->vaultMapper->findByUserId($userId)
         );
