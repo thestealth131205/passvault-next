@@ -8,6 +8,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,6 +27,7 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -34,17 +36,21 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import de.letheapp.passvaultnext.api.VaultDto
 import de.letheapp.passvaultnext.crypto.Constants
 import de.letheapp.passvaultnext.crypto.ItemCategory
 import de.letheapp.passvaultnext.crypto.ItemPlaintext
+import de.letheapp.passvaultnext.data.local.PassVaultLocalDatabase
 import de.letheapp.passvaultnext.ui.ui
 import kotlinx.coroutines.launch
 
@@ -78,10 +84,14 @@ fun VaultListScreen(
     initialCategory: ItemCategory? = null,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val pendingSyncCount by remember {
+        PassVaultLocalDatabase.getInstance(context).pendingImportItemDao().observeTotalPendingCount()
+    }.collectAsState(initial = 0)
     var vaultMenuExpanded by remember { mutableStateOf(false) }
     var overflowMenuExpanded by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
-    var activeCategory by remember { mutableStateOf(initialCategory) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var activeCategory by rememberSaveable { mutableStateOf(initialCategory) }
     /** `null` = kein Dialog, sonst (vaultId oder null für "neu", Startwert). */
     var vaultNameDialog by remember { mutableStateOf<Pair<String?, String>?>(null) }
     val categoryCounts = remember(items) { items.groupingBy { it.second.resolvedCategory }.eachCount() }
@@ -196,6 +206,9 @@ fun VaultListScreen(
         floatingActionButton = { NewItemFab(onNewItem = onNewItem) },
     ) { paddingValues ->
         Column(modifier = Modifier.fillMaxSize().padding(paddingValues)) {
+            if (pendingSyncCount > 0) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
+            }
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },

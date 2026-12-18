@@ -28,6 +28,10 @@ interface PendingImportItemDao {
     @Query("SELECT COUNT(*) FROM pending_import_items WHERE vaultId = :vaultId")
     fun observePendingCount(vaultId: String): Flow<Int>
 
+    /** Für den Fortschrittsbalken auf dem Hauptbildschirm: ausstehende Zeilen über alle Tresore. */
+    @Query("SELECT COUNT(*) FROM pending_import_items")
+    fun observeTotalPendingCount(): Flow<Int>
+
     @Query("SELECT COUNT(*) FROM pending_import_items WHERE vaultId = :vaultId AND lastError IS NOT NULL")
     fun observeFailedCount(vaultId: String): Flow<Int>
 }
