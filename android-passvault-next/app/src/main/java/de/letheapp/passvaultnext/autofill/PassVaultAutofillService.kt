@@ -21,6 +21,7 @@ import androidx.autofill.inline.v1.InlineSuggestionUi
 import de.letheapp.passvaultnext.PassVaultApplication
 import de.letheapp.passvaultnext.crypto.ItemPlaintext
 import de.letheapp.passvaultnext.data.SessionStatus
+import de.letheapp.passvaultnext.data.SettingsStore
 import de.letheapp.passvaultnext.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -204,6 +205,7 @@ class PassVaultAutofillService : AutofillService() {
     }
 
     private fun buildSaveInfo(fields: AutofillFormFields): SaveInfo? {
+        if (!SettingsStore(this).offerToSavePasswords) return null
         val passwordId = fields.passwordFieldId ?: return null
         val requiredIds = listOfNotNull(fields.usernameFieldId, passwordId).toTypedArray()
         return SaveInfo.Builder(SaveInfo.SAVE_DATA_TYPE_PASSWORD, requiredIds).build()

@@ -13,7 +13,10 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -22,12 +25,18 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.letheapp.passvaultnext.crypto.ItemCategory
+import de.letheapp.passvaultnext.ui.SettingsActivity
 import de.letheapp.passvaultnext.ui.ui
 
 /**
@@ -69,8 +78,29 @@ fun OverviewScreen(
                     }
                 },
                 actions = {
+                    val context = LocalContext.current
+                    var menuExpanded by remember { mutableStateOf(false) }
                     IconButton(onClick = onLock) {
                         Icon(Icons.Filled.Lock, contentDescription = "Sperren")
+                    }
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "Mehr")
+                    }
+                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Info") },
+                            onClick = {
+                                menuExpanded = false
+                                context.startActivity(SettingsActivity.buildIntent(context, startOnInfo = true))
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Einstellungen") },
+                            onClick = {
+                                menuExpanded = false
+                                context.startActivity(SettingsActivity.buildIntent(context, startOnInfo = false))
+                            },
+                        )
                     }
                 },
             )

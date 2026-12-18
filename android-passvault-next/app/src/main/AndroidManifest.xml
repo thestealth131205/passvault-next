@@ -34,6 +34,18 @@
         </activity>
 
         <!--
+          Einstellungen (Speichern anbieten/Auto-Passkey/Automatische Anmeldung, siehe
+          data/SettingsStore.kt) — exportiert, da Android diese Activity direkt startet, wenn der
+          Nutzer in den Systemeinstellungen unter Passwörter/Passkeys auf PassVault Next tippt
+          (res/xml/autofill_service_config.xml, android:settingsActivity). Zeigt keine
+          Tresorinhalte, daher ohne vorheriges Entsperren erreichbar.
+        -->
+        <activity
+            android:name=".ui.SettingsActivity"
+            android:exported="true"
+            android:theme="@style/Theme.PassVaultNext" />
+
+        <!--
           System-Autofill-Service (Abschnitt 5 des Bauplans). Domain-Matching läuft laut
           Krypto-Spezifikation Abschnitt 7 ausschließlich clientseitig nach Entschlüsselung —
           dieser Service bekommt daher nie unverschlüsselte Tresordaten vom Server, sondern nur

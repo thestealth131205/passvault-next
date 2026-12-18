@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Verweist auf die Einstellungs-Activity, die Android anbietet, wenn der Nutzer PassVault Next
-  als Standard-Autofill-Dienst in den System-Einstellungen auswählt. MainActivity übernimmt diese
-  Rolle direkt (eigener Eintrag für „Autofill-Einstellungen" ist nicht nötig, da die App ohnehin
-  nur den Entsperr-/Tresor-Bildschirm zeigt).
+  Verweist auf die Einstellungs-Activity, die Android startet, wenn der Nutzer PassVault Next in
+  den System-Einstellungen unter Passwörter/Passkeys bzw. Autofill-Dienst antippt
+  (ui/SettingsActivity.kt — Speichern anbieten/Auto-Passkey/Automatische Anmeldung).
 -->
 <autofill-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:settingsActivity="de.letheapp.passvaultnext.ui.MainActivity" />
+    android:settingsActivity="de.letheapp.passvaultnext.ui.SettingsActivity" />

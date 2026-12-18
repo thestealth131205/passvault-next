@@ -10,9 +10,10 @@ import de.letheapp.passvaultnext.PassVaultApplication
 import de.letheapp.passvaultnext.ui.theme.PassVaultNextTheme
 
 /**
- * Einziger Activity-Einstiegspunkt der App. Dient zugleich als „Einstellungs-Activity" für den
- * Autofill-Dienst (`autofill_service_config.xml`) — es gibt bewusst keine separate
- * Einstellungs-UI, der Entsperr-/Tresor-Bildschirm ist bereits alles, was zur Einrichtung nötig ist.
+ * Haupt-Activity für den Entsperr-/Tresor-Navigationsgraphen ([PassVaultNavHost]). Die
+ * Autofill-/Credential-Manager-Einstellungen (Speichern anbieten/Auto-Passkey/Automatische
+ * Anmeldung) leben separat in [SettingsActivity], erreichbar über das 3-Punkte-Menü oder direkt
+ * aus den Android-Systemeinstellungen (siehe `res/xml/autofill_service_config.xml`).
  *
  * Muss `FragmentActivity` sein, nicht nur `ComponentActivity`: `BiometricUnlockManager`/`UnlockScreen`
  * casten den Host-Context zwingend auf `FragmentActivity` (von `androidx.biometric.BiometricPrompt` vorgeschrieben).

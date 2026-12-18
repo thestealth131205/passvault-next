@@ -24,6 +24,7 @@ import androidx.credentials.webauthn.PublicKeyCredentialRequestOptions
 import de.letheapp.passvaultnext.PassVaultApplication
 import de.letheapp.passvaultnext.data.BiometricUnlockManager
 import de.letheapp.passvaultnext.data.SessionStatus
+import de.letheapp.passvaultnext.data.SettingsStore
 
 /**
  * Credential-Manager-Provider für Passwort- und Passkey-Credentials (Schritt 3 des Bauplans,
@@ -54,6 +55,7 @@ class PassVaultCredentialProviderService : CredentialProviderService() {
             return
         }
 
+        val autoSignIn = SettingsStore(this).autoSignIn
         val entries = mutableListOf<CredentialEntry>()
         for (option in request.beginGetCredentialOptions) {
             when (option) {
@@ -71,6 +73,7 @@ class PassVaultCredentialProviderService : CredentialProviderService() {
                             option,
                         )
                             .setDisplayName(item.title)
+                            .setAutoSelectAllowed(autoSignIn)
                             .build()
                         entries.add(entry)
                     }
@@ -103,6 +106,7 @@ class PassVaultCredentialProviderService : CredentialProviderService() {
                             option,
                         )
                             .setDisplayName(credential.userDisplayName)
+                            .setAutoSelectAllowed(autoSignIn)
                             .build()
                         entries.add(entry)
                     }
@@ -130,6 +134,14 @@ class PassVaultCredentialProviderService : CredentialProviderService() {
         val pendingIntent = when (request) {
             is BeginCreatePasswordCredentialRequest -> CreatePasswordCredentialActivity.buildPendingIntent(this)
             is BeginCreatePublicKeyCredentialRequest -> {
+                if (!SettingsStore(this).autoCreatePasskeys) {
+                    callback.onError(
+                        CreateCredentialUnsupportedException(
+                            "Passkey-Erstellung ist in den PassVault-Next-Einstellungen deaktiviert.",
+                        ),
+                    )
+                    return
+                }
                 if (app.passkeyRepository == null) {
                     callback.onError(CreateCredentialUnsupportedException("Passkey-Repository nicht verfügbar."))
                     return
