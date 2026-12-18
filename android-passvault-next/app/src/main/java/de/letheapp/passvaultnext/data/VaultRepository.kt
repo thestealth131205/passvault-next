@@ -181,6 +181,30 @@ class VaultRepository(private val api: PassVaultApi, private val session: Sessio
         refreshActiveVaultMetadata()
     }
 
+    /**
+     * Wie [createItem], aber mit vorgegebener `vaultId`/`itemId` statt der aktiven Auswahl — für
+     * den Hintergrundabgleich der CSV-Import-Warteschlange
+     * ([de.letheapp.passvaultnext.importer.ImportSyncWorker]), der Einträge unabhängig davon
+     * synchronisiert, welcher Tresor gerade in der UI aktiv ist. Ein erneuter Aufruf mit derselben
+     * `itemId` (Retry nach Verbindungsabbruch) ist idempotent: Antwortet der Server mit
+     * `item_already_exists`, gilt der Eintrag bereits als übertragen, kein Fehler.
+     */
+    suspend fun createItemForVault(vaultId: String, itemId: String, item: ItemPlaintext) {
+        try {
+            writeWithRotationRetry(vaultId) { currentVk ->
+                val blob = KeyHierarchy.encryptItem(currentVk, vaultId, itemId, item)
+                api.createItem(vaultId, CreateItemRequest(itemId, Base64Codec.encode(blob)))
+            }
+        } catch (e: ApiException) {
+            if (e.code != "item_already_exists") throw e
+        }
+
+        if (_state.value.activeVaultId == vaultId) {
+            _state.value = _state.value.copy(decryptedItems = _state.value.decryptedItems + (itemId to item))
+            refreshActiveVaultMetadata()
+        }
+    }
+
     suspend fun updateItem(itemId: String, item: ItemPlaintext) {
         val vaultId = requireActiveVaultId()
 

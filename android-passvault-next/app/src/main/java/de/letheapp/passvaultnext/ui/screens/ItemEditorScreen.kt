@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import de.letheapp.passvaultnext.api.AttachmentMetaDto
@@ -77,6 +79,14 @@ fun ItemEditorScreen(
     /** Kategorie für Neuanlagen (Auswahl aus dem Plus-Menü). */
     initialCategory: ItemCategory?,
     attachments: List<AttachmentMetaDto>,
+    /** Session-weites Freigabe-Flag (Abschnitt „Augen-Symbol") — bleibt bis zum Sperren/Beenden der App bestehen. */
+    revealUnlocked: Boolean,
+    /** Ob biometrisches Entsperren aktiviert ist und somit als Alternative zum Tresor-Passwort angeboten werden kann. */
+    biometricRevealAvailable: Boolean,
+    /** Prüft das eingegebene Tresor-Passwort gegen den Server und setzt bei Erfolg [revealUnlocked]. */
+    onVerifyMasterPasswordForReveal: suspend (CharArray) -> Result<Unit>,
+    /** Zeigt den System-Biometrie-Dialog; setzt bei Erfolg [revealUnlocked]. */
+    onRequestBiometricReveal: (onResult: (Result<Unit>) -> Unit) -> Unit,
     onSave: suspend (ItemPlaintext) -> Unit,
     onCancel: () -> Unit,
     onLoadAttachments: suspend () -> Unit,
@@ -101,6 +111,7 @@ fun ItemEditorScreen(
     var attachmentError by remember { mutableStateOf("") }
     var pendingDownload by remember { mutableStateOf<DecryptedAttachment?>(null) }
     var saveError by remember { mutableStateOf("") }
+    var showRevealDialog by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val ui = category.ui
@@ -204,11 +215,18 @@ fun ItemEditorScreen(
                         label = { Text(ui.passwordLabel) },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (revealUnlocked) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = if (category == ItemCategory.PIN) {
                             KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
                         } else {
                             KeyboardOptions(keyboardType = KeyboardType.Password)
+                        },
+                        trailingIcon = {
+                            if (!revealUnlocked) {
+                                IconButton(onClick = { showRevealDialog = true }) {
+                                    Text("👁")
+                                }
+                            }
                         },
                     )
                     if (category != ItemCategory.PIN) {
@@ -372,6 +390,97 @@ fun ItemEditorScreen(
             }
         }
     }
+
+    if (showRevealDialog) {
+        RevealAuthDialog(
+            biometricAvailable = biometricRevealAvailable,
+            onVerifyMasterPassword = onVerifyMasterPasswordForReveal,
+            onRequestBiometricReveal = onRequestBiometricReveal,
+            onDismiss = { showRevealDialog = false },
+        )
+    }
+}
+
+/**
+ * Fragt vor dem Klartext-Anzeigen von Passwörtern eine erneute Bestätigung ab — entweder per
+ * Tresor-Passwort oder, falls aktiviert, per Biometrie. Erfolgreiche Bestätigung setzt das
+ * session-weite Freigabe-Flag in [de.letheapp.passvaultnext.data.SessionManager], nicht nur für
+ * diesen einen Eintrag.
+ */
+@Composable
+private fun RevealAuthDialog(
+    biometricAvailable: Boolean,
+    onVerifyMasterPassword: suspend (CharArray) -> Result<Unit>,
+    onRequestBiometricReveal: (onResult: (Result<Unit>) -> Unit) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var password by remember { mutableStateOf("") }
+    var isChecking by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Passwörter anzeigen") },
+        text = {
+            Column {
+                Text("Zum Anzeigen der Klartext-Passwörter bitte das Tresor-Passwort eingeben oder biometrisch bestätigen.")
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Tresor-Passwort") },
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                )
+                if (error.isNotBlank()) {
+                    Text(
+                        text = error,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                if (biometricAvailable) {
+                    TextButton(
+                        onClick = {
+                            error = ""
+                            onRequestBiometricReveal { result ->
+                                result.fold(
+                                    onSuccess = { onDismiss() },
+                                    onFailure = { e -> error = e.message ?: "Biometrische Bestätigung fehlgeschlagen." },
+                                )
+                            }
+                        },
+                        modifier = Modifier.padding(top = 8.dp),
+                    ) {
+                        Text("Mit Biometrie bestätigen")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isChecking && password.isNotBlank(),
+                onClick = {
+                    isChecking = true
+                    error = ""
+                    scope.launch {
+                        val result = onVerifyMasterPassword(password.toCharArray())
+                        isChecking = false
+                        result.fold(
+                            onSuccess = { onDismiss() },
+                            onFailure = { e -> error = e.message ?: "Tresor-Passwort ist falsch." },
+                        )
+                    }
+                },
+            ) {
+                Text(if (isChecking) "Prüfe …" else "Entsperren")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Abbrechen") }
+        },
+    )
 }
 
 @Composable

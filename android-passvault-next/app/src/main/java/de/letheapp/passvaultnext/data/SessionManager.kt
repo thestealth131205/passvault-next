@@ -27,6 +27,13 @@ data class SessionState(
     val ask: ByteArray? = null,
     val vaultKeys: Map<String, ByteArray> = emptyMap(),
     val errorMessage: String = "",
+    /**
+     * Reine UI-Anzeigesperre für Klartext-Passwörter im Editor (Augen-Symbol) — unabhängig von
+     * [ask]/[vaultKeys]. Die Einträge sind nach dem Entsperren ohnehin bereits im Klartext im
+     * Speicher; dieses Flag steuert nur, ob sie im UI maskiert dargestellt werden, bis der Nutzer
+     * sich per Tresor-Passwort oder Biometrie erneut bestätigt hat. Wird beim Sperren zurückgesetzt.
+     */
+    val revealUnlocked: Boolean = false,
 ) {
     val isUnlocked: Boolean get() = status == SessionStatus.UNLOCKED && ask != null
 }
@@ -120,7 +127,21 @@ class SessionManager(private val api: PassVaultApi) {
         val current = _state.value
         SecureBytes.wipe(current.ask)
         current.vaultKeys.values.forEach { SecureBytes.wipe(it) }
-        _state.value = current.copy(ask = null, vaultKeys = emptyMap(), status = SessionStatus.LOCKED)
+        _state.value = current.copy(
+            ask = null,
+            vaultKeys = emptyMap(),
+            status = SessionStatus.LOCKED,
+            revealUnlocked = false,
+        )
+    }
+
+    /**
+     * Gibt die Klartext-Anzeige von Passwörtern im Editor für den Rest dieser Sitzung frei —
+     * aufgerufen, nachdem sich der Nutzer per Tresor-Passwort ([unlock]) oder Biometrie erneut
+     * bestätigt hat. Setzt kein neues Schlüsselmaterial, sondern nur die UI-Anzeigesperre zurück.
+     */
+    fun unlockReveal() {
+        _state.value = _state.value.copy(revealUnlocked = true)
     }
 
     fun registerVaultKey(vaultId: String, vk: ByteArray) {

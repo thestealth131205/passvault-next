@@ -19,6 +19,7 @@ import de.letheapp.passvaultnext.data.BiometricUnlockManager
 import de.letheapp.passvaultnext.data.CredentialsStore
 import de.letheapp.passvaultnext.data.ExportFileWriter
 import de.letheapp.passvaultnext.data.SessionStatus
+import de.letheapp.passvaultnext.importer.ImportQueueScheduler
 import de.letheapp.passvaultnext.ui.screens.AddressListScreen
 import de.letheapp.passvaultnext.ui.screens.ChangePasswordScreen
 import de.letheapp.passvaultnext.ui.screens.ErrorScreen
@@ -139,6 +140,7 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                     }
                 },
                 onUnlocked = {
+                    ImportQueueScheduler.enqueue(activity)
                     navController.navigate(ROUTE_OVERVIEW) { popUpTo(ROUTE_UNLOCK) { inclusive = true } }
                 },
             )
@@ -227,8 +229,10 @@ fun PassVaultNavHost(app: PassVaultApplication) {
 
         composable(ROUTE_IMPORT) {
             val vaultRepository = app.vaultRepository ?: return@composable
+            val vaultState by vaultRepository.state.collectAsState()
+            val vaultId = vaultState.activeVaultId ?: return@composable
             ImportScreen(
-                onImportItem = { item -> vaultRepository.createItem(item) },
+                vaultId = vaultId,
                 onFinished = { navController.popBackStack() },
                 onCancel = { navController.popBackStack() },
             )
@@ -272,17 +276,38 @@ fun PassVaultNavHost(app: PassVaultApplication) {
         ) { backStackEntry ->
             val itemId = backStackEntry.arguments?.getString("itemId")
             val initialCategory = ItemCategory.fromWireValue(backStackEntry.arguments?.getString("category"))
+            val session = app.sessionManager ?: return@composable
             val vaultRepository = app.vaultRepository ?: return@composable
+            val sessionState by session.state.collectAsState()
             val vaultState by vaultRepository.state.collectAsState()
             val isNewItem = itemId == null || itemId == NEW_ITEM_MARKER
             val existingItem = if (isNewItem) null else vaultState.decryptedItems[itemId]
             val existingItemId = if (isNewItem) null else itemId
+            val activity = LocalContext.current as FragmentActivity
+            val biometricManager = remember { BiometricUnlockManager(activity) }
 
             ItemEditorScreen(
                 existingItemId = existingItemId,
                 existingItem = existingItem,
                 initialCategory = initialCategory,
                 attachments = existingItemId?.let { vaultState.attachmentsByItem[it] } ?: emptyList(),
+                revealUnlocked = sessionState.revealUnlocked,
+                biometricRevealAvailable = biometricManager.isEnabled(),
+                onVerifyMasterPasswordForReveal = { password ->
+                    try {
+                        session.unlock(password)
+                        session.unlockReveal()
+                        Result.success(Unit)
+                    } catch (e: Exception) {
+                        Result.failure(e)
+                    }
+                },
+                onRequestBiometricReveal = { onResult ->
+                    biometricManager.authenticate(activity) { result ->
+                        result.onSuccess { password -> de.letheapp.passvaultnext.crypto.SecureBytes.wipe(password) }
+                        onResult(result.map { session.unlockReveal() })
+                    }
+                },
                 onSave = { item ->
                     if (existingItem == null || itemId == null || itemId == NEW_ITEM_MARKER) {
                         vaultRepository.createItem(item)
