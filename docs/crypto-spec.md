@@ -256,8 +256,16 @@ Das Klartext-JSON eines Tresor-Eintrags trägt ein optionales Feld `category` mi
 mit `VK` verschlüsselten Blobs; der Server erfährt die Kategorie eines Eintrags nicht.
 
 - **Abwärtskompatibilität:** Fehlt `category` oder hat sie einen unbekannten Wert, leiten Clients
-  sie ab: `url` beginnt mit `androidapp://` → `"app"`, sonst `"website"`. Bestandseinträge
+  sie ab: `url` beginnt mit `androidapp://` oder ist eine Google-Export-URL
+  `android://<Zertifikats-Hash>@<paket>/` → `"app"`, sonst `"website"`. Bestandseinträge
   brauchen daher keine Migration, `schemaVersion` bleibt `1`.
+- **CSV-Import:** Google-Export-URLs `android://<hash>@<paket>/` werden beim Import in
+  `androidapp://<paket>` umgeschrieben (der Zertifikats-Hash wird verworfen; er wird für den
+  Abgleich nach Abschnitt 17 nicht verwendet). Hat eine CSV-Zeile mehr Felder als die Kopfzeile
+  (Google setzt App-Namen mit Komma nicht in Anführungszeichen), werden die überzähligen Felder
+  wieder zum Titel zusammengefügt — genau so viele, bis an der URL-Position eine URL mit Schema
+  (`xyz://`) steht; danach noch überzählige Felder gehören zur Notiz, sofern diese die letzte
+  Spalte ist. Ist keine eindeutige Reparatur möglich, bleibt die Zeile unverändert.
 - **Erhalt beim Schreiben:** Jeder Client, der einen Eintrag aktualisiert, muss `category`
   unverändert mitschreiben (kein stilles Verwerfen unbekannter/neuer Felder).
 - **Pins und Notizen** nutzen dieselbe Struktur: `password` enthält bei `"pin"` die PIN,
@@ -732,7 +740,8 @@ Implementierungen: `android-passvault-next/.../matching/DomainMatcher.kt` und
 ### 17.3 Regeln für Apps
 
 1. `androidapp://<paket>` passt immer auf genau dieses Paket; ältere Einträge mit dem Paketnamen
-   direkt als URL ebenso.
+   direkt als URL ebenso, ebenso Googles Exportformat `android://<hash>@<paket>/` (bereits
+   importierte Einträge werden so ohne Neuimport korrekt behandelt).
 2. **Paketnamen-Abgleich**: Aus dem Paketnamen wird eine Domain abgeleitet (Labels umgedreht,
    dann Basis-Domain nach 17.2: `de.dhl.paket` → `dhl.de`, `com.paypal.android.p2pmobile` →
    `paypal.com`). Webseiten-Einträge mit dieser Basis-Domain werden angeboten.

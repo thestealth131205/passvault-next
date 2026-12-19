@@ -1,5 +1,6 @@
 package de.letheapp.passvaultnext.importer
 
+import de.letheapp.passvaultnext.crypto.ItemCategory
 import de.letheapp.passvaultnext.crypto.ItemPlaintext
 
 /**
@@ -32,6 +33,50 @@ object ImportMapping {
         return -1
     }
 
+    private val URL_WITH_SCHEME = Regex("^[a-z][a-z0-9+.-]*://", RegexOption.IGNORE_CASE)
+
+    /**
+     * Repariert Zeilen mit mehr Feldern als die Kopfzeile. Google/Chrome setzen den App-Namen beim
+     * Export nicht in Anführungszeichen, ein Komma darin (`Aufladen - Guthaben, Giftcard`) schiebt
+     * dann alle folgenden Spalten nach rechts — das Passwort landete im Notizfeld. Die überzähligen
+     * Felder werden wieder zum Titel zusammengefügt, und zwar genau so viele, bis an der URL-Stelle
+     * tatsächlich eine URL mit Schema steht. Bleiben danach noch Felder übrig und ist die
+     * Notizspalte die letzte, gehören sie zur Notiz. Lässt sich die Zeile so nicht eindeutig
+     * reparieren, bleibt sie unverändert.
+     */
+    private fun repairShiftedRow(row: List<String>, columnCount: Int, titleIndex: Int, urlIndex: Int, notesIndex: Int): List<String> {
+        val extra = row.size - columnCount
+        if (extra <= 0 || titleIndex == -1 || urlIndex == -1 || titleIndex >= urlIndex) return row
+
+        for (merged in 1..extra) {
+            if (!URL_WITH_SCHEME.containsMatchIn(row[urlIndex + merged].trim())) continue
+
+            val repaired = mutableListOf<String>()
+            repaired.addAll(row.subList(0, titleIndex))
+            repaired.add(row.subList(titleIndex, titleIndex + merged + 1).joinToString(","))
+            repaired.addAll(row.subList(titleIndex + merged + 1, row.size))
+
+            if (repaired.size > columnCount) {
+                if (notesIndex != columnCount - 1) continue
+                val tail = repaired.subList(notesIndex, repaired.size).joinToString(",")
+                return repaired.subList(0, notesIndex) + tail
+            }
+            return repaired
+        }
+        return row
+    }
+
+    /**
+     * Googles App-Login-Format `android://<Zertifikats-Hash>@<paket>/` wird in das eigene Format
+     * `androidapp://<paket>` umgeschrieben (Spec 7.1) — damit landet der Eintrag in der Kategorie
+     * „Apps" und zeigt den Paketnamen statt des Hashs.
+     */
+    private fun normalizeImportedUrl(url: String): String {
+        if (!url.startsWith(ItemCategory.GOOGLE_ANDROID_URL_PREFIX, ignoreCase = true)) return url
+        val packageName = ItemCategory.androidPackageFromUrl(url) ?: return url
+        return ItemCategory.ANDROID_APP_URL_PREFIX + packageName
+    }
+
     /**
      * Parst eine generische Passwort-Export-CSV und mappt sie auf [ItemPlaintext] (Abschnitt 7
      * der Krypto-Spezifikation). Zeilen ohne erkennbaren Titel werden übersprungen — ein Eintrag
@@ -57,7 +102,8 @@ object ImportMapping {
         val items = mutableListOf<ImportRowResult>()
         var skippedRows = 0
 
-        dataRows.forEachIndexed { index, row ->
+        dataRows.forEachIndexed { index, rawRow ->
+            val row = repairShiftedRow(rawRow, headers.size, titleIndex, urlIndex, notesIndex)
             val title = cell(row, titleIndex).trim()
             if (title.isEmpty()) {
                 skippedRows++
@@ -71,7 +117,7 @@ object ImportMapping {
                         title = title,
                         username = cell(row, usernameIndex).trim(),
                         password = cell(row, passwordIndex),
-                        url = cell(row, urlIndex).trim(),
+                        url = normalizeImportedUrl(cell(row, urlIndex).trim()),
                         notes = cell(row, notesIndex),
                         totpSecret = "",
                         customFields = emptyList(),

@@ -29,6 +29,26 @@ enum class ItemCategory(val wireValue: String, val label: String, val singular: 
     companion object {
         const val ANDROID_APP_URL_PREFIX = "androidapp://"
 
+        /** Format, in dem Google/Chrome/Brave App-Logins exportieren: `android://<Zertifikats-Hash>@<paket>/`. */
+        const val GOOGLE_ANDROID_URL_PREFIX = "android://"
+
+        /**
+         * Paketname eines App-Eintrags oder `null`, wenn die URL keine App bezeichnet. Versteht das
+         * eigene Format `androidapp://<paket>` und Googles Exportformat `android://<hash>@<paket>/`
+         * (Spec 7.1/17) — identisch zu `androidPackageFromUrl()` in Vue und Browser-Erweiterung.
+         */
+        fun androidPackageFromUrl(url: String): String? {
+            val raw = url.trim().lowercase()
+            val rest = when {
+                raw.startsWith(ANDROID_APP_URL_PREFIX) -> raw.removePrefix(ANDROID_APP_URL_PREFIX)
+                raw.startsWith(GOOGLE_ANDROID_URL_PREFIX) ->
+                    raw.removePrefix(GOOGLE_ANDROID_URL_PREFIX).substringAfterLast('@')
+                else -> return null
+            }
+            val packageName = rest.substringBefore('/').substringBefore('?').substringBefore('#').trim()
+            return packageName.ifEmpty { null }
+        }
+
         fun fromWireValue(value: String?): ItemCategory? = entries.firstOrNull { it.wireValue == value }
     }
 }
@@ -50,10 +70,10 @@ data class ItemPlaintext(
     val customFields: List<ItemCustomField> = emptyList(),
 ) {
     /**
-     * Gültiges `category`-Feld gewinnt, sonst `androidapp://…` → App, alles andere → Webseite
-     * (identisch zu `resolveItemCategory()` im Vue-Frontend).
+     * Gültiges `category`-Feld gewinnt, sonst `androidapp://…` bzw. Googles `android://…@paket`
+     * → App, alles andere → Webseite (identisch zu `resolveItemCategory()` im Vue-Frontend).
      */
     val resolvedCategory: ItemCategory
         get() = ItemCategory.fromWireValue(category)
-            ?: if (url.startsWith(ItemCategory.ANDROID_APP_URL_PREFIX, ignoreCase = true)) ItemCategory.APP else ItemCategory.WEBSITE
+            ?: if (ItemCategory.androidPackageFromUrl(url) != null) ItemCategory.APP else ItemCategory.WEBSITE
 }

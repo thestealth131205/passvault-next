@@ -92,16 +92,39 @@ export const ITEM_CATEGORY_SINGULAR: Record<ItemCategory, string> = {
 /** Präfix, mit dem Android-App-Einträge ihre Paket-ID im `url`-Feld ablegen. */
 export const ANDROID_APP_URL_PREFIX = 'androidapp://'
 
+/** Format, in dem Google/Chrome/Brave App-Logins exportieren: `android://<Zertifikats-Hash>@<paket>/`. */
+export const GOOGLE_ANDROID_URL_PREFIX = 'android://'
+
+/**
+ * Paketname eines App-Eintrags oder `null`, wenn die URL keine App bezeichnet. Versteht das eigene
+ * Format `androidapp://<paket>` und Googles Exportformat `android://<hash>@<paket>/` (Spec 7.1/17)
+ * — identisch zu `ItemCategory.androidPackageFromUrl()` in der Android-App.
+ */
+export function androidPackageFromUrl(url: string): string | null {
+    const raw = url.trim().toLowerCase()
+    let rest: string
+    if (raw.startsWith(ANDROID_APP_URL_PREFIX)) {
+        rest = raw.slice(ANDROID_APP_URL_PREFIX.length)
+    } else if (raw.startsWith(GOOGLE_ANDROID_URL_PREFIX)) {
+        const withoutScheme = raw.slice(GOOGLE_ANDROID_URL_PREFIX.length)
+        rest = withoutScheme.slice(withoutScheme.lastIndexOf('@') + 1)
+    } else {
+        return null
+    }
+    const packageName = (rest.split(/[/?#]/)[0] ?? '').trim()
+    return packageName.length > 0 ? packageName : null
+}
+
 /**
  * Leitet die Kategorie eines Eintrags ab (Abschnitt 7.1): ein gültiges `category`-Feld gewinnt,
- * sonst gilt `androidapp://…` als App und alles andere als Webseite — so bleiben Bestandseinträge
+ * sonst gilt `androidapp://…` bzw. Googles `android://…@paket` als App und alles andere als Webseite — so bleiben Bestandseinträge
  * ohne Migration korrekt einsortiert.
  */
 export function resolveItemCategory(item: Pick<ItemPlaintext, 'category' | 'url'>): ItemCategory {
     if (item.category && (ITEM_CATEGORIES as readonly string[]).includes(item.category)) {
         return item.category
     }
-    if (item.url.toLowerCase().startsWith(ANDROID_APP_URL_PREFIX)) {
+    if (androidPackageFromUrl(item.url) !== null) {
         return 'app'
     }
     return 'website'

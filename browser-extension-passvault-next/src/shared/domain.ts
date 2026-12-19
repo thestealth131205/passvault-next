@@ -11,13 +11,13 @@
  *    (`github.io`, `myfritz.net`, …) zählen als Suffix — `a.github.io` und `b.github.io` sind
  *    verschiedene Domains.
  * 3. IP-Adressen und `localhost` müssen exakt übereinstimmen.
- * 4. App-Einträge (`androidapp://de.dhl.paket`) passen auf die aus dem Paketnamen abgeleitete
+ * 4. App-Einträge (`androidapp://de.dhl.paket`, ebenso Googles `android://<hash>@de.dhl.paket/`) passen auf die aus dem Paketnamen abgeleitete
  *    Domain (`dhl.de`) — die Domain der Seite hat der Browser verifiziert.
  * 5. Ohne URL wird der Titel verwendet, sofern er wie eine Domain aussieht (Brave/Chrome-Exporte
  *    schreiben den Host in die Spalte `name`).
  */
 
-const ANDROID_APP_SCHEME = 'androidapp://'
+import { ANDROID_APP_URL_PREFIX, GOOGLE_ANDROID_URL_PREFIX, androidPackageFromUrl } from '@/crypto/constants'
 
 /** Mehrteilige öffentliche Suffixe sowie Plattformen mit nutzereigenen Subdomains. */
 const MULTI_LABEL_SUFFIXES = new Set<string>([
@@ -111,8 +111,9 @@ export function hostsMatch(itemHost: string, pageHost: string): boolean {
 /** Prüft, ob ein Eintrag (URL, ersatzweise Titel) zur Seite mit Host [pageHost] passt (Regeln 1–5). */
 export function itemMatchesHost(item: { url: string; title: string }, pageHost: string): boolean {
     const rawUrl = item.url.trim().toLowerCase()
-    if (rawUrl.startsWith(ANDROID_APP_SCHEME)) {
-        const packageName = rawUrl.slice(ANDROID_APP_SCHEME.length).split('/')[0] ?? ''
+    if (rawUrl.startsWith(ANDROID_APP_URL_PREFIX) || rawUrl.startsWith(GOOGLE_ANDROID_URL_PREFIX)) {
+        const packageName = androidPackageFromUrl(rawUrl)
+        if (packageName === null) return false
         const page = normalizeHost(pageHost)
         if (isIpOrLocal(page)) return false
         const fromPackage = packageDomain(packageName)

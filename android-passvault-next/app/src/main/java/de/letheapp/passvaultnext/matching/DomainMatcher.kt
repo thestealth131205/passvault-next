@@ -17,15 +17,13 @@ import java.net.URI
  *    fremde Personen eigene Subdomains bekommen (`github.io`, `myfritz.net`, …), zählen als
  *    Suffix: `a.github.io` und `b.github.io` sind verschiedene Domains.
  * 3. IP-Adressen und `localhost` müssen exakt übereinstimmen.
- * 4. **Apps** (`androidapp://<paket>`) passen immer auf genau dieses Paket. Zusätzlich wird aus dem
+ * 4. **Apps** (`androidapp://<paket>`, ebenso Googles Exportformat `android://<hash>@<paket>/`) passen immer auf genau dieses Paket. Zusätzlich wird aus dem
  *    Paketnamen eine Domain abgeleitet (`de.dhl.paket` → `dhl.de`), aber nur, wenn
  *    [MatchTarget.App.allowDomainHeuristic] gesetzt ist (Schutz vor nachgebauten Phishing-Apps).
  * 5. Hat ein Eintrag keine URL, wird der Titel verwendet, sofern er wie eine Domain aussieht
  *    (Brave/Chrome-Exporte schreiben den Host in die Spalte `name`).
  */
 object DomainMatcher {
-    private const val ANDROID_APP_SCHEME = ItemCategory.ANDROID_APP_URL_PREFIX
-
     /**
      * Mehrteilige öffentliche Suffixe sowie Plattformen mit nutzereigenen Subdomains. Unter diesen
      * Suffixen besteht die Basis-Domain aus einem Label mehr.
@@ -106,9 +104,8 @@ object DomainMatcher {
 
     private fun itemReference(itemUrl: String, itemTitle: String): ItemReference? {
         val raw = itemUrl.trim().lowercase()
-        if (raw.startsWith(ANDROID_APP_SCHEME)) {
-            val packageName = raw.removePrefix(ANDROID_APP_SCHEME).substringBefore('/').trim()
-            return if (packageName.isEmpty()) null else ItemReference.AppPackage(packageName)
+        if (raw.startsWith(ItemCategory.ANDROID_APP_URL_PREFIX) || raw.startsWith(ItemCategory.GOOGLE_ANDROID_URL_PREFIX)) {
+            return ItemCategory.androidPackageFromUrl(raw)?.let { ItemReference.AppPackage(it) }
         }
         if (raw.isNotEmpty()) {
             return hostOf(raw)?.let { ItemReference.Host(it) }
