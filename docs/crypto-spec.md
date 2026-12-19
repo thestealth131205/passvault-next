@@ -324,7 +324,8 @@ Gebrauch aktiv aus dem Speicher entfernt, sobald die jeweilige Plattform das zul
 - **Android (Kotlin)**: Schlüsselmaterial in `ByteArray` halten (nicht `String`, da Strings im
   JVM-Heap nicht zuverlässig überschreibbar sind durch String-Interning/Immutabilität);
   nach Gebrauch `ByteArray` mit `java.util.Arrays.fill(array, 0)` überschreiben, bevor die
-  Referenz freigegeben wird.
+  Referenz freigegeben wird. Ausnahme: Bei aktivierter dauerhafter Entsperrung werden `ASK`/`VK`
+  zusätzlich Keystore-geschützt auf dem Gerät abgelegt (Abschnitt 16).
 - **Browser-Extension (TypeScript)**: Schlüsselmaterial als `Uint8Array` halten, nicht als
   String; wo möglich `crypto.subtle`-`CryptoKey`-Objekte mit `extractable: false` verwenden,
   damit der private Schlüsselwert dem JS-Kontext gar nicht erst als auslesbarer Wert vorliegt
@@ -507,6 +508,31 @@ AAD = UTF8("passkey-secret:v1|" + version + "|" + credential_id_b64u + "|" + rp_
 - Registrieren (`CreateCredential`): neues Schlüsselpaar erzeugen, Attestation/Response
   aufbauen, `DEK` erzeugen, `SecretPayload` verschlüsseln, lokal speichern, in Sync-Queue
   einreihen.
+- **Wer fragt an?** Vor jeder Schlüsseloperation (und vor dem Biometrie-Scan) wird der Aufrufer
+  bestimmt, nie aus dem Request-JSON übernommen:
+  - *Browser*: Credential Manager liefert die Web-Origin nur, wenn Paketname **und**
+    SHA-256-Fingerabdruck des Signaturzertifikats in der gebündelten Liste
+    `res/raw/privileged_browsers.json` stehen (Kopie von Googles
+    `https://www.gstatic.com/gpm-passkeys-privileged-apps/apps.json`; bei neuen Browsern
+    aktualisieren). Danach gilt die WebAuthn-Regel: Host der Origin gleich `rp_id` oder
+    Subdomain davon, nur `https`. Ein Browser baut `clientDataJSON` selbst und übergibt dessen
+    Hash (`clientDataHash`) — signiert wird dann genau über diesen Hash.
+  - *Native App*: Origin ist `android:apk-key-hash:<base64url(sha256(zertifikat))>`. Die App
+    muss in `https://<rp_id>/.well-known/assetlinks.json` mit Paketname, Zertifikats-Fingerabdruck
+    und der Relation `delegate_permission/common.get_login_creds` (oder `handle_all_urls`)
+    eingetragen sein (Digital Asset Links). Ohne diesen Nachweis wird abgebrochen. Positive
+    Prüfungen werden für die Laufzeit des Prozesses zwischengespeichert.
+  - Unbekannte Browser (Origin gesetzt, aber nicht auf der Liste) werden abgelehnt.
+- Passkeys werden immer **exakt** über `rp_id` gefunden, nicht über den Domain-Abgleich aus
+  Abschnitt 17: Ein Passkey für `dhl.de` funktioniert per WebAuthn-Regel auf allen Subdomains,
+  ein Passkey für `login.dhl.de` dagegen nur dort — das entscheidet die Webseite beim Anlegen.
+- Passkeys aus anderen Passwort-Managern (Google-Passwortmanager, Brave) lassen sich **nicht**
+  importieren: Deren CSV-Export enthält nur Passwörter, die privaten Schlüssel geben sie nicht
+  heraus. Pro Webseite muss einmal ein neuer Passkey mit PassVault Next angelegt werden.
+- Anzeige: Die Kategorie „Passkeys" der Android-App listet zusätzlich zu Einträgen der Kategorie
+  `passkey` alle gespeicherten WebAuthn-Passkeys mit ihren Klartext-Metadaten (`rp_id`,
+  `user_name`, `created_at` — Abschnitt 12.3.2), tresorübergreifend. Löschen setzt einen
+  Tombstone (Abschnitt 12.4.2).
 
 **12.5.2 Browser-Extension (WebAuthn-Interception):**
 
@@ -614,3 +640,108 @@ Anhänge), eine Änderung würde jeden Blob des Tresors ungültig machen.
 - **Fehlerverhalten:** Schlägt die Entschlüsselung eines `nameBlob` fehl (manipulierter Blob,
   falscher Kontext), verwerfen Clients nur den Namen und zeigen den Ersatznamen — der Tresor selbst
   bleibt nutzbar.
+
+## 16. Dauerhafte Entsperrung (Android, optional)
+
+### 16.1 Zweck
+
+Android beendet den App-Prozess jederzeit, um Speicher freizugeben. Mit der reinen RAM-Haltung aus
+Abschnitt 11 wäre der Tresor danach gesperrt, und Autofill könnte bis zur nächsten Passwort-Eingabe
+nur „PassVault Next entsperren" anbieten. Mit der Einstellung **„Tresor dauerhaft entsperrt halten"**
+(Standard: an) bietet Autofill gespeicherte Zugangsdaten jederzeit an. Ein dauerhaft laufender
+Vordergrunddienst ist dafür nicht nötig: Android bindet Autofill- und Credential-Provider-Dienst
+bei Bedarf selbst, und der neu gestartete Prozess stellt die Sitzung ohne Nutzerinteraktion wieder her.
+
+### 16.2 Was auf dem Gerät abgelegt wird
+
+| Datei (`noBackupFilesDir`) | Inhalt | Schutz |
+|---|---|---|
+| `persistent_session.bin` | `userId`, `userSalt`, KDF-Parameter, `ASK`, alle `VK` | AES-256-GCM, Schlüssel `passvault_next_persistent_session` im Android Keystore |
+| `vault_cache.bin` | Tresor-Liste (`vkBlob`, `nameBlob`) und Item-DTOs, wie vom Server geliefert | wie oben; Item-Blobs zusätzlich weiterhin VK-verschlüsselt (Abschnitt 7) |
+
+`MK`, `AK`, `AWK` und das Master-Passwort werden **nicht** abgelegt. Der Keystore-Schlüssel ist
+nicht exportierbar und verlangt bewusst **keine** Nutzer-Authentifizierung
+(`setUserAuthenticationRequired(false)`), weil die Wiederherstellung ohne UI im Hintergrund laufen muss.
+
+### 16.3 Sicherheitsabwägung
+
+- **Schützt gegen:** Auslesen der App-Daten außerhalb des Geräts (Backups sind per
+  `allowBackup="false"` ohnehin ausgeschlossen, `noBackupFilesDir` zusätzlich), andere Apps,
+  physisch ausgelesenen Speicher ohne Zugriff auf den Keystore des Geräts.
+- **Schützt nicht gegen:** Personen mit dem entsperrten Gerät in der Hand, Code im App-Prozess,
+  Root-Zugriff mit Keystore-Nutzung. Das entspricht der Option „Tresor nie sperren" anderer
+  Passwort-Manager.
+- Der Server sieht durch diese Option nichts zusätzlich; das Zero-Knowledge-Modell gegenüber dem
+  Server (Abschnitt 0) bleibt unverändert.
+
+### 16.4 Ausgleichende Biometrie-Abfragen
+
+Auch bei dauerhaft entsperrtem Tresor gilt:
+
+- **Neue Einträge hochladen** (Autofill-Dialog „In PassVault speichern?", Credential Manager
+  „Passwort speichern", neuer Eintrag in der App) erfordert jedes Mal eine Biometrie-Bestätigung
+  (ab Android 11 alternativ Geräte-PIN). Die Zugangsdaten aus dem Autofill-Dialog liegen bis dahin
+  nur im Prozessspeicher, nie in Intent-Extras.
+- **Passkeys anlegen und verwenden** erfordert jedes Mal einen Biometrie-Scan: Das Master-Passwort
+  ist nur über einen biometrie-gebundenen Keystore-Schlüssel (`setUserAuthenticationRequired(true)`)
+  zugänglich, `MEK` wird pro Operation daraus abgeleitet und danach gelöscht (Abschnitt 12).
+  Eingerichtet wird das unter Einstellungen → „Biometrie für Passkeys".
+- **Passwörter im Klartext anzeigen** erfordert eine Bestätigung pro App-Sitzung; diese
+  Anzeige-Freigabe wird nie gespeichert.
+
+### 16.5 Aufheben
+
+„Sperren" in der App sowie das Abschalten der Einstellung löschen beide Dateien und den
+Keystore-Schlüssel sofort. Beim Trennen der Server-Verbindung passiert dasselbe.
+
+## 17. Abgleich von Einträgen mit Webseiten und Apps
+
+Gilt für alle Stellen, an denen Zugangsdaten zu einem Formular gesucht werden: Android-Autofill
+(Vorschläge und „Entsperren"-Hinweis), Android Credential Manager (Passwort-Anfragen), Speichern-
+Dialog der Browser-Erweiterung, Autofill der Browser-Erweiterung. Der Abgleich läuft
+ausschließlich auf dem Gerät gegen bereits entschlüsselte Einträge (Abschnitt 0); Referenz-
+Implementierungen: `android-passvault-next/.../matching/DomainMatcher.kt` und
+`browser-extension-passvault-next/src/shared/domain.ts` — beide müssen identisch bleiben.
+
+### 17.1 Ziel des Abgleichs
+
+- **Webseite**: Host des Dokuments, in dem das Login-Feld liegt. Auf Android ist das die
+  `webDomain` des nächstgelegenen Vorfahren des Passwort- bzw. Benutzernamen-Felds (bei
+  eingebetteten iFrames also die Domain des iFrames). Im Credential Manager die Origin eines
+  Browsers aus der Liste in Abschnitt 12.5.1; andere Browser bekommen keine Passwörter angeboten.
+- **App**: Paketname der anfragenden Activity bzw. App (nicht der Fenstertitel).
+
+### 17.2 Regeln für Webseiten
+
+1. Verglichen wird die **Basis-Domain**, nie die vollständige URL. Ein Eintrag
+   `https://www.dhl.de/de/privatkunden.html` passt auf `dhl.de`, `www.dhl.de`, `paket.dhl.de`,
+   `sso.dhl.de` usw. Pfad, Query, Port und `www.` werden ignoriert. Eine andere Top-Level-Domain
+   (`dhl.com`) ist eine andere Domain.
+2. Basis-Domain = letzte zwei Labels; bei mehrteiligen öffentlichen Suffixen (`co.uk`, `com.au`,
+   …) und Plattformen, unter denen fremde Personen eigene Subdomains erhalten (`github.io`,
+   `netlify.app`, `myfritz.net`, `duckdns.org`, …) die letzten drei. Damit teilen sich
+   `a.github.io` und `b.github.io` keine Zugangsdaten. Die Liste ist bewusst kurz und fest
+   eingebaut (keine vollständige Public-Suffix-Liste, die regelmäßig aktualisiert werden müsste);
+   im Zweifel wird sie erweitert.
+3. IP-Adressen und `localhost` müssen exakt übereinstimmen (ohne Port).
+4. Hat ein Eintrag keine URL, wird der Titel verwendet, sofern er wie eine Domain aussieht
+   (Brave/Chrome-Exporte schreiben den Host in die Spalte `name`).
+5. Ein App-Eintrag (`androidapp://de.dhl.paket`) passt auf Webseiten mit der aus dem Paketnamen
+   abgeleiteten Basis-Domain (`dhl.de`). Die Domain der Webseite hat der Browser verifiziert.
+
+### 17.3 Regeln für Apps
+
+1. `androidapp://<paket>` passt immer auf genau dieses Paket; ältere Einträge mit dem Paketnamen
+   direkt als URL ebenso.
+2. **Paketnamen-Abgleich**: Aus dem Paketnamen wird eine Domain abgeleitet (Labels umgedreht,
+   dann Basis-Domain nach 17.2: `de.dhl.paket` → `dhl.de`, `com.paypal.android.p2pmobile` →
+   `paypal.com`). Webseiten-Einträge mit dieser Basis-Domain werden angeboten.
+3. Weil sich jeder seinen Paketnamen frei aussuchen kann, gilt 17.3.2 **nur** für System-Apps und
+   für Apps aus einem App-Store mit eindeutiger Paketnamen-Vergabe (Google Play, F-Droid, Aurora
+   Store, Galaxy Store, AppGallery, Amazon, Xiaomi, OPPO). Per APK nachinstallierte Apps bekommen
+   nur exakte Treffer nach 17.3.1. Browser sind immer ausgenommen. Dafür benötigt die Android-App
+   die Berechtigung `QUERY_ALL_PACKAGES`, um die Installationsquelle fremder Apps abzufragen.
+4. Restrisiko: Eine App aus einem der genannten Stores mit irreführendem Paketnamen (z. B.
+   `com.paypal.fake`) bekäme PayPal-Zugangsdaten **angeboten**. Ausgefüllt wird erst, wenn der
+   Nutzer den Vorschlag auswählt; der Vorschlag zeigt Titel und Benutzername des Eintrags.
+

@@ -50,9 +50,12 @@ import de.letheapp.passvaultnext.api.VaultDto
 import de.letheapp.passvaultnext.crypto.Constants
 import de.letheapp.passvaultnext.crypto.ItemCategory
 import de.letheapp.passvaultnext.crypto.ItemPlaintext
+import de.letheapp.passvaultnext.data.PasskeySummary
 import de.letheapp.passvaultnext.data.local.PassVaultLocalDatabase
 import de.letheapp.passvaultnext.ui.ui
 import kotlinx.coroutines.launch
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
 
 /**
  * Hauptbildschirm nach dem Entsperren: Tresor-Auswahl + Liste der entschlüsselten Einträge
@@ -60,7 +63,8 @@ import kotlinx.coroutines.launch
  * erfolgt, diese Oberfläche sieht nur noch Klartext-DTOs, nie Blobs).
  *
  * Kategorie-Filter (Abschnitt 7.1) als Chip-Leiste, das Plus-Menü fragt die Kategorie eines neuen
- * Eintrags ab. Tresore lassen sich über das Stift-Symbol umbenennen (Abschnitt 15) — die
+ * Eintrags ab. In „Passkeys" (und „Alle") erscheinen zusätzlich die echten WebAuthn-Passkeys aus
+ * dem Passkey-Zweig (Abschnitt 12) — tresorübergreifend, nur mit ihren Klartext-Metadaten. Tresore lassen sich über das Stift-Symbol umbenennen (Abschnitt 15) — die
  * `vaultId` bleibt dabei unverändert.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -81,6 +85,8 @@ fun VaultListScreen(
     onOpenChangePassword: () -> Unit,
     onOpenImport: () -> Unit,
     onOpenExport: () -> Unit,
+    passkeys: List<PasskeySummary> = emptyList(),
+    onDeletePasskey: suspend (credentialIdB64u: String) -> Unit = {},
     initialCategory: ItemCategory? = null,
 ) {
     val scope = rememberCoroutineScope()
@@ -94,7 +100,25 @@ fun VaultListScreen(
     var activeCategory by rememberSaveable { mutableStateOf(initialCategory) }
     /** `null` = kein Dialog, sonst (vaultId oder null für "neu", Startwert). */
     var vaultNameDialog by remember { mutableStateOf<Pair<String?, String>?>(null) }
-    val categoryCounts = remember(items) { items.groupingBy { it.second.resolvedCategory }.eachCount() }
+    var passkeyToDelete by remember { mutableStateOf<PasskeySummary?>(null) }
+    val categoryCounts = remember(items, passkeys) {
+        val counts = items.groupingBy { it.second.resolvedCategory }.eachCount().toMutableMap()
+        counts[ItemCategory.PASSKEY] = (counts[ItemCategory.PASSKEY] ?: 0) + passkeys.size
+        counts.toMap()
+    }
+    val filteredPasskeys = remember(passkeys, searchQuery, activeCategory) {
+        val query = searchQuery.trim()
+        if (activeCategory != null && activeCategory != ItemCategory.PASSKEY) {
+            emptyList()
+        } else {
+            passkeys.filter { passkey ->
+                query.isEmpty() ||
+                    passkey.rpId.contains(query, ignoreCase = true) ||
+                    passkey.userName.contains(query, ignoreCase = true) ||
+                    passkey.userDisplayName.contains(query, ignoreCase = true)
+            }
+        }
+    }
     val filteredItems = remember(items, searchQuery, activeCategory) {
         val query = searchQuery.trim()
         items.filter { (_, item) ->
@@ -107,6 +131,17 @@ fun VaultListScreen(
                         item.customFields.any { !it.sensitive && it.value.contains(query, ignoreCase = true) }
                     )
         }
+    }
+
+    passkeyToDelete?.let { passkey ->
+        DeletePasskeyDialog(
+            passkey = passkey,
+            onDismiss = { passkeyToDelete = null },
+            onConfirm = {
+                onDeletePasskey(passkey.credentialIdB64u)
+                passkeyToDelete = null
+            },
+        )
     }
 
     vaultNameDialog?.let { (dialogVaultId, initialName) ->
@@ -223,7 +258,7 @@ fun VaultListScreen(
                 FilterChip(
                     selected = activeCategory == null,
                     onClick = { activeCategory = null },
-                    label = { Text("Alle (${items.size})") },
+                    label = { Text("Alle (${items.size + passkeys.size})") },
                 )
                 for (category in ItemCategory.entries) {
                     FilterChip(
@@ -237,20 +272,19 @@ fun VaultListScreen(
             Box(modifier = Modifier.fillMaxSize()) {
                 if (loading) {
                     CircularProgressIndicator(modifier = Modifier.padding(32.dp))
-                } else if (items.isEmpty()) {
-                    Text(
-                        text = "Noch keine Einträge in diesem Tresor.",
-                        modifier = Modifier.padding(32.dp),
-                    )
-                } else if (filteredItems.isEmpty()) {
-                    Text(
-                        text = if (searchQuery.isBlank() && activeCategory != null) {
-                            "Keine Einträge in „${activeCategory?.label}“."
-                        } else {
-                            "Keine Einträge gefunden."
-                        },
-                        modifier = Modifier.padding(32.dp),
-                    )
+                } else if (filteredItems.isEmpty() && filteredPasskeys.isEmpty()) {
+                    Column(modifier = Modifier.padding(32.dp)) {
+                        Text(
+                            text = when {
+                                items.isEmpty() && passkeys.isEmpty() -> "Noch keine Einträge in diesem Tresor."
+                                searchQuery.isBlank() && activeCategory != null -> "Keine Einträge in „${activeCategory?.label}“."
+                                else -> "Keine Einträge gefunden."
+                            },
+                        )
+                        if (activeCategory == ItemCategory.PASSKEY) {
+                            PasskeyImportHint(modifier = Modifier.padding(top = 16.dp))
+                        }
+                    }
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxWidth()) {
                         items(filteredItems, key = { it.first }) { (itemId, item) ->
@@ -259,6 +293,23 @@ fun VaultListScreen(
                                 onClick = { onOpenItem(itemId) },
                                 onDelete = { scope.launch { onDeleteItem(itemId) } },
                             )
+                        }
+                        if (filteredPasskeys.isNotEmpty()) {
+                            item(key = "passkey-header") {
+                                Text(
+                                    text = "Gespeicherte Passkeys (alle Tresore)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+                                )
+                            }
+                            items(filteredPasskeys, key = { "passkey:${it.credentialIdB64u}" }) { passkey ->
+                                PasskeyRow(passkey = passkey, onDelete = { passkeyToDelete = passkey })
+                            }
+                        }
+                        if (activeCategory == ItemCategory.PASSKEY) {
+                            item(key = "passkey-hint") {
+                                PasskeyImportHint(modifier = Modifier.padding(16.dp))
+                            }
                         }
                     }
                 }
@@ -299,6 +350,106 @@ private fun ItemRow(item: ItemPlaintext, onClick: () -> Unit, onDelete: () -> Un
             }
         }
     }
+}
+
+@Composable
+private fun PasskeyRow(passkey: PasskeySummary, onDelete: () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Icon(
+                imageVector = ItemCategory.PASSKEY.ui.icon,
+                contentDescription = "Passkey",
+                modifier = Modifier.padding(end = 12.dp, top = 4.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = passkey.rpId, style = MaterialTheme.typography.titleMedium)
+                val user = passkey.userName.ifBlank { passkey.userDisplayName }
+                if (user.isNotBlank()) {
+                    Text(
+                        text = user,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                formatPasskeyDate(passkey.createdAt)?.let { date ->
+                    Text(text = "Angelegt am $date", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Filled.Delete, contentDescription = "Passkey löschen")
+            }
+        }
+    }
+}
+
+/**
+ * Erklärt, warum Passkeys aus anderen Passwort-Managern hier nicht auftauchen: Weder der
+ * Google-Passwortmanager noch Brave exportieren Passkeys in ihre CSV-Dateien.
+ */
+@Composable
+private fun PasskeyImportHint(modifier: Modifier = Modifier) {
+    Text(
+        text = "Passkeys aus dem Google-Passwortmanager sind nicht in dessen CSV-Export enthalten — " +
+            "Google gibt die privaten Schlüssel nicht heraus. Lege für jede Webseite einmal einen neuen " +
+            "Passkey mit PassVault Next an (auf der Webseite „Passkey erstellen“ wählen und PassVault Next " +
+            "als Anbieter auswählen). Ab dann erscheint er hier.",
+        style = MaterialTheme.typography.bodySmall,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun DeletePasskeyDialog(passkey: PasskeySummary, onDismiss: () -> Unit, onConfirm: suspend () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var deleting by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = { if (!deleting) onDismiss() },
+        title = { Text("Passkey löschen?") },
+        text = {
+            Column {
+                Text(
+                    "Der Passkey für ${passkey.rpId} (${passkey.userName.ifBlank { passkey.userDisplayName }}) wird auf allen " +
+                        "Geräten entfernt. Danach ist die Anmeldung mit diesem Passkey nicht mehr möglich — bei der " +
+                        "Webseite bleibt er eingetragen, bis du ihn dort ebenfalls entfernst.",
+                )
+                if (error.isNotBlank()) {
+                    Text(text = error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !deleting,
+                onClick = {
+                    deleting = true
+                    error = ""
+                    scope.launch {
+                        try {
+                            onConfirm()
+                        } catch (e: Exception) {
+                            error = e.message ?: "Löschen fehlgeschlagen."
+                        } finally {
+                            deleting = false
+                        }
+                    }
+                },
+            ) { Text("Löschen") }
+        },
+        dismissButton = {
+            TextButton(enabled = !deleting, onClick = onDismiss) { Text("Abbrechen") }
+        },
+    )
+}
+
+private fun formatPasskeyDate(isoTimestamp: String): String? = try {
+    OffsetDateTime.parse(isoTimestamp).format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))
+} catch (e: Exception) {
+    null
 }
 
 /**

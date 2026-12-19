@@ -19,15 +19,14 @@ import android.widget.inline.InlinePresentationSpec
 import androidx.autofill.inline.UiVersions
 import androidx.autofill.inline.v1.InlineSuggestionUi
 import de.letheapp.passvaultnext.PassVaultApplication
+import de.letheapp.passvaultnext.crypto.ItemCategory
 import de.letheapp.passvaultnext.crypto.ItemPlaintext
 import de.letheapp.passvaultnext.data.SessionStatus
 import de.letheapp.passvaultnext.data.SettingsStore
+import de.letheapp.passvaultnext.matching.AppMatchPolicy
+import de.letheapp.passvaultnext.matching.DomainMatcher
+import de.letheapp.passvaultnext.matching.MatchTarget
 import de.letheapp.passvaultnext.ui.MainActivity
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 
 /**
  * System-Autofill-Service (Schritt 3 des Bauplans). Läuft im selben App-Prozess wie [MainActivity]
@@ -37,9 +36,13 @@ import kotlinx.coroutines.launch
  * Service ausschließlich ein "Entsperren"-Dataset an, das `MainActivity` öffnet — es werden nie
  * verschlüsselte Blobs oder Schlüsselmaterial für diesen Zweck angefasst (Abschnitt 0: Server und
  * auch dieser Service sehen Klartext nur nach explizitem Entsperren durch den Nutzer).
+ *
+ * Bei dauerhafter Entsperrung (Abschnitt 16) hat [PassVaultApplication] die Sitzung samt aller
+ * Tresore bereits beim Prozessstart wiederhergestellt — der „Entsperren"-Fall tritt dann nur noch
+ * nach explizitem Sperren in der App auf. Abgeglichen wird gegen die Einträge ALLER Tresore.
+ * Speichern neuer Zugangsdaten läuft über [AutofillSaveActivity] mit Biometrie-Bestätigung.
  */
 class PassVaultAutofillService : AutofillService() {
-    private val serviceScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
     override fun onFillRequest(request: FillRequest, cancellationSignal: CancellationSignal, callback: FillCallback) {
         val structure = request.fillContexts.lastOrNull()?.structure
@@ -69,10 +72,16 @@ class PassVaultAutofillService : AutofillService() {
         }
 
         // Nur Logins (Apps/Webseiten) — Pins, Notizen und Passkey-Einträge werden nie
-        // per Autofill angeboten (docs/crypto-spec.md Abschnitt 7.1).
-        val matchingItems = vaultRepository.state.value.decryptedItems.values.filter { item ->
-            item.resolvedCategory.isAutofillCandidate && matchesDomain(item, fields.domainOrPackage)
+        // per Autofill angeboten (docs/crypto-spec.md Abschnitt 7.1). Abgleich über die
+        // Basis-Domain, nicht über die exakte URL (Abschnitt 17).
+        val target: MatchTarget = if (fields.isWeb) {
+            MatchTarget.Web(fields.domainOrPackage)
+        } else {
+            AppMatchPolicy.targetFor(this, fields.domainOrPackage)
         }
+        val matchingItems = vaultRepository.state.value.decryptedItems.values
+            .filter { item -> item.resolvedCategory.isAutofillCandidate && DomainMatcher.matches(item, target) }
+            .sortedWith(compareBy({ it.title.lowercase() }, { it.username.lowercase() }))
 
         val saveInfo = buildSaveInfo(fields)
 
@@ -144,43 +153,43 @@ class PassVaultAutofillService : AutofillService() {
         }
 
         val app = PassVaultApplication.from(this)
-        val vaultRepository = app.vaultRepository
-        val activeVaultId = vaultRepository?.state?.value?.activeVaultId
-
-        if (vaultRepository == null || activeVaultId == null) {
+        val session = app.sessionManager
+        if (app.vaultRepository == null || session?.state?.value?.isUnlocked != true) {
             callback.onFailure("Tresor ist gesperrt — bitte zuerst in PassVault Next entsperren.")
             return
         }
 
-        serviceScope.launch {
-            try {
-                vaultRepository.createItem(
-                    ItemPlaintext(
-                        title = fields.domainOrPackage,
-                        username = username.orEmpty(),
-                        password = password,
-                        url = fields.domainOrPackage,
-                        notes = "",
-                        totpSecret = "",
-                    ),
-                )
-                callback.onSuccess()
-            } catch (e: Exception) {
-                callback.onFailure(e.message ?: "Speichern fehlgeschlagen.")
-            }
+        val item = if (fields.isWeb) {
+            ItemPlaintext(
+                category = ItemCategory.WEBSITE.wireValue,
+                title = fields.domainOrPackage,
+                username = username.orEmpty(),
+                password = password,
+                url = "https://${fields.domainOrPackage}",
+                notes = "",
+                totpSecret = "",
+            )
+        } else {
+            ItemPlaintext(
+                category = ItemCategory.APP.wireValue,
+                title = fields.domainOrPackage,
+                username = username.orEmpty(),
+                password = password,
+                url = "${ItemCategory.ANDROID_APP_URL_PREFIX}${fields.domainOrPackage}",
+                notes = "",
+                totpSecret = "",
+            )
         }
-    }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        serviceScope.cancel()
-    }
-
-    private fun matchesDomain(item: ItemPlaintext, domainOrPackage: String): Boolean {
-        if (domainOrPackage.isBlank()) return false
-        val needle = domainOrPackage.lowercase()
-        val haystack = item.url.lowercase()
-        return haystack.isNotBlank() && (haystack.contains(needle) || needle.contains(haystack))
+        // Hochladen erst nach Biometrie-Bestätigung (Abschnitt 16) — die Zugangsdaten bleiben bis
+        // dahin nur im Prozessspeicher ([AutofillSaveActivity.PendingSaves]).
+        val token = AutofillSaveActivity.PendingSaves.put(item)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            callback.onSuccess(AutofillSaveActivity.buildPendingIntent(this, token).intentSender)
+        } else {
+            startActivity(AutofillSaveActivity.buildIntent(this, token).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            callback.onSuccess()
+        }
     }
 
     private fun buildUnlockRequiredResponse(fields: AutofillFormFields, inlineSpec: InlinePresentationSpec?): FillResponse? {

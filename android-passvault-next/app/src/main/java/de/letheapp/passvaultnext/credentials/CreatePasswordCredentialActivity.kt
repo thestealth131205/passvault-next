@@ -4,13 +4,16 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import android.widget.Toast
 import androidx.credentials.CreatePasswordRequest
 import androidx.credentials.CreatePasswordResponse
+import androidx.credentials.exceptions.CreateCredentialCancellationException
 import androidx.credentials.provider.PendingIntentHandler
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import de.letheapp.passvaultnext.PassVaultApplication
 import de.letheapp.passvaultnext.crypto.ItemPlaintext
+import de.letheapp.passvaultnext.data.BiometricConfirmation
 import kotlinx.coroutines.launch
 
 /**
@@ -19,8 +22,11 @@ import kotlinx.coroutines.launch
  * Credential sofort über [de.letheapp.passvaultnext.data.VaultRepository.createItem] (Abschnitt 7
  * — der Klartext verlässt diese Activity nie unverschlüsselt Richtung Server) und bestätigt dem
  * Credential-Manager-Client danach den Abschluss über [PendingIntentHandler].
+ *
+ * Vor dem Hochladen verlangt die Activity eine Biometrie-Bestätigung ([BiometricConfirmation],
+ * docs/crypto-spec.md Abschnitt 16) — daher `FragmentActivity` statt `ComponentActivity`.
  */
-class CreatePasswordCredentialActivity : ComponentActivity() {
+class CreatePasswordCredentialActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -36,14 +42,38 @@ class CreatePasswordCredentialActivity : ComponentActivity() {
         val app = PassVaultApplication.from(this)
         val vaultRepository = app.vaultRepository
 
-        if (vaultRepository?.state?.value?.activeVaultId == null) {
+        if (vaultRepository == null || app.sessionManager?.state?.value?.isUnlocked != true) {
             setResult(RESULT_CANCELED)
             finish()
             return
         }
 
+        BiometricConfirmation.confirm(this, "Passwort in PassVault Next speichern", callingRequest.id) { confirmation ->
+            if (confirmation.isFailure) {
+                val message = confirmation.exceptionOrNull()?.message ?: "Bestätigung abgebrochen."
+                Toast.makeText(this, "Nicht gespeichert: $message", Toast.LENGTH_LONG).show()
+                val resultIntent = Intent()
+                PendingIntentHandler.setCreateCredentialException(resultIntent, CreateCredentialCancellationException(message))
+                setResult(RESULT_OK, resultIntent)
+                finish()
+                return@confirm
+            }
+            saveCredential(vaultRepository, callingRequest)
+        }
+    }
+
+    private fun saveCredential(
+        vaultRepository: de.letheapp.passvaultnext.data.VaultRepository,
+        callingRequest: CreatePasswordRequest,
+    ) {
         lifecycleScope.launch {
             try {
+                val state = vaultRepository.state.value
+                if (state.activeVaultId == null) {
+                    val firstVault = state.vaults.firstOrNull()?.vaultId
+                        ?: throw IllegalStateException("Kein Tresor vorhanden.")
+                    vaultRepository.selectVault(firstVault)
+                }
                 vaultRepository.createItem(
                     ItemPlaintext(
                         title = callingRequest.id,

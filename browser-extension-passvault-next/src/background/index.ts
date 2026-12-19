@@ -2,7 +2,7 @@ import { Session } from './session'
 import { ApiException } from '@/api/errors'
 import { generatePassword, DEFAULT_PASSWORD_OPTIONS } from '@/crypto/passwordGenerator'
 import { emptyItemPlaintext, isAutofillCandidate, type ItemPlaintext } from '@/crypto/constants'
-import { extractHostname, extractRegistrableDomain, hostsMatch } from '@/shared/domain'
+import { extractRegistrableDomain, itemMatchesHost } from '@/shared/domain'
 import { loadSettings, onSettingsChanged, type ExtensionSettings } from '@/shared/settings'
 import { base64UrlToBytes } from '@/crypto/encoding'
 import { isValidRpIdForOrigin } from '@/shared/webauthnOrigin'
@@ -167,9 +167,9 @@ async function handleRequest(request: BackgroundRequest, tabId: number | null, o
             const all = session.listAllDecryptedItems()
             return all.filter((entry) => {
                 // Pins, Notizen und Passkey-Notizen nie per Autofill anbieten (Abschnitt 7.1).
+                // Abgleich über die Basis-Domain, nicht über die exakte URL (Abschnitt 17).
                 if (!isAutofillCandidate(entry.item)) return false
-                const itemHost = extractHostname(entry.item.url)
-                return itemHost !== null && hostsMatch(itemHost, request.hostname)
+                return itemMatchesHost(entry.item, request.hostname)
             }) satisfies VaultItemSummary[]
         }
 
@@ -219,15 +219,11 @@ async function handleRequest(request: BackgroundRequest, tabId: number | null, o
             // bestehenden, dessen Domain bereits zu einem gespeicherten Item passt.
             const existing = session
                 .listAllDecryptedItems()
-                .find((entry) => {
-                    const itemHost = extractHostname(entry.item.url)
-                    return (
-                        isAutofillCandidate(entry.item)
-                        && itemHost !== null
-                        && hostsMatch(itemHost, request.hostname)
-                        && entry.item.username === request.username
-                    )
-                })
+                .find((entry) => (
+                    isAutofillCandidate(entry.item)
+                    && itemMatchesHost(entry.item, request.hostname)
+                    && entry.item.username === request.username
+                ))
 
             const plainUrl = settings.alwaysOfferPasswords ? (extractRegistrableDomain(request.hostname) ?? '') : ''
 

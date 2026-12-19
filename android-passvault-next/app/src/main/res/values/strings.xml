@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">PassVault Next</string>
+    <string name="credential_provider_subtitle">Passwörter und Passkeys</string>
 </resources>

@@ -52,6 +52,19 @@ data class PasskeyAssertionResult(
     val userHandle: ByteArray,
 )
 
+/**
+ * Anzeige-Daten eines gespeicherten Passkeys — ausschließlich die laut Abschnitt 12.3.2 ohnehin
+ * unverschlüsselten Metadaten, nie der private Schlüssel.
+ */
+data class PasskeySummary(
+    val credentialIdB64u: String,
+    val rpId: String,
+    val userName: String,
+    val userDisplayName: String,
+    /** ISO-8601-Zeitstempel (`created_at`). */
+    val createdAt: String,
+)
+
 /** Lokal gecachter, noch verschlüsselter Zustand des Passkey-Zweigs — niemals Klartext-Secrets. */
 @Serializable
 private data class PasskeyLocalCache(
@@ -91,14 +104,35 @@ class PasskeyRepository(context: Context, private val api: PassVaultApi) {
     }
     private val json = Json { ignoreUnknownKeys = true }
 
-    data class PasskeyRepositoryState(val headerPresent: Boolean = false, val credentialCount: Int = 0)
+    data class PasskeyRepositoryState(
+        val headerPresent: Boolean = false,
+        val credentialCount: Int = 0,
+        /** Klartext-Metadaten aller aktiven Passkeys, sortiert nach Webseite und Benutzer. */
+        val credentials: List<PasskeySummary> = emptyList(),
+    )
 
     private val _state = MutableStateFlow(PasskeyRepositoryState())
     val state: StateFlow<PasskeyRepositoryState> = _state.asStateFlow()
 
     init {
-        val cache = loadCache()
-        _state.value = PasskeyRepositoryState(cache.headerJson != null, cache.blobsByCredentialId.size)
+        _state.value = stateOf(loadCache())
+    }
+
+    private fun stateOf(cache: PasskeyLocalCache): PasskeyRepositoryState {
+        val summaries = cache.blobsByCredentialId.values
+            .mapNotNull { raw -> runCatching { PasskeyVaultCodec.decodeCredentialBlob(raw) }.getOrNull() }
+            .filter { !it.syncMeta.deleted && !it.revoked }
+            .map { blob ->
+                PasskeySummary(
+                    credentialIdB64u = blob.credentialIdB64u,
+                    rpId = blob.rpId,
+                    userName = blob.userName,
+                    userDisplayName = blob.userDisplayName,
+                    createdAt = blob.createdAt,
+                )
+            }
+            .sortedWith(compareBy({ it.rpId.lowercase() }, { it.userName.lowercase() }))
+        return PasskeyRepositoryState(cache.headerJson != null, summaries.size, summaries)
     }
 
     // ---------------------------------------------------------------------------------------
@@ -116,7 +150,7 @@ class PasskeyRepository(context: Context, private val api: PassVaultApi) {
 
     private fun saveCache(cache: PasskeyLocalCache) {
         prefs.edit().putString(KEY_CACHE, json.encodeToString(cache)).apply()
-        _state.value = PasskeyRepositoryState(cache.headerJson != null, cache.blobsByCredentialId.size)
+        _state.value = stateOf(cache)
     }
 
     /** Stabile Geräte-Kennung für `sync_meta.device_id` (Abschnitt 12.3.2) — einmalig erzeugt, dann persistent. */
@@ -255,6 +289,11 @@ class PasskeyRepository(context: Context, private val api: PassVaultApi) {
 
     fun allCredentials(): List<PasskeyCredentialBlob> =
         loadCache().blobsByCredentialId.values.map { PasskeyVaultCodec.decodeCredentialBlob(it) }
+
+    /** Lädt den aktuellen Stand vom Server; Fehler (z. B. offline) lassen den lokalen Cache unverändert. */
+    suspend fun refresh() {
+        runCatching { sync() }
+    }
 
     // ---------------------------------------------------------------------------------------
     // Registrierung (`CreateCredential`, Abschnitt 12.5.1)

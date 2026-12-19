@@ -14,8 +14,8 @@ android {
         applicationId = "de.letheapp.passvaultnext"
         minSdk = 26
         targetSdk = 35
-        versionCode = 18
-        versionName = "0.5.2"
+        versionCode = 20
+        versionName = "0.6.1"
     }
 
     signingConfigs {

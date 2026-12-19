@@ -14,7 +14,6 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import de.letheapp.passvaultnext.PassVaultApplication
 import de.letheapp.passvaultnext.data.BiometricUnlockManager
-import de.letheapp.passvaultnext.data.SessionStatus
 import de.letheapp.passvaultnext.crypto.SecureBytes
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -46,11 +45,13 @@ class CreatePublicKeyCredentialActivity : FragmentActivity() {
             return
         }
 
+        // Kein entsperrter Tresor nötig: Der Passkey-Zweig (Abschnitt 12) leitet MEK bei JEDER
+        // Operation frisch aus dem per Biometrie freigegebenen Master-Passwort ab — so verlangt
+        // jede Passkey-Nutzung einen eigenen Scan, auch bei dauerhaft entsperrtem Tresor (Abschnitt 16).
         val app = PassVaultApplication.from(this)
         val passkeyRepository = app.passkeyRepository
-        val session = app.sessionManager
-        if (passkeyRepository == null || session?.state?.value?.status != SessionStatus.UNLOCKED) {
-            fail("PassVault Next ist gesperrt — bitte zuerst die App öffnen und entsperren.")
+        if (passkeyRepository == null) {
+            fail("PassVault Next ist noch nicht mit einem Server verbunden.")
             return
         }
 
@@ -61,9 +62,9 @@ class CreatePublicKeyCredentialActivity : FragmentActivity() {
             return
         }
 
-        val origin = WebAuthnOriginValidator.resolveOrigin(callingAppInfo)
-        if (origin == null || !WebAuthnOriginValidator.isOriginAllowedForRpId(origin, options.rp.id)) {
-            fail("Die Anfrage kommt von einer Herkunft, die nicht zur Webseite passt — abgebrochen.")
+        val caller = WebAuthnOriginValidator.resolveCaller(this, callingAppInfo)
+        if (caller == null) {
+            fail("Die anfragende App konnte nicht sicher erkannt werden (unbekannter Browser?) — abgebrochen.")
             return
         }
 
@@ -72,10 +73,30 @@ class CreatePublicKeyCredentialActivity : FragmentActivity() {
             // Ohne eingerichtete Biometrie gibt es in diesem Flow keinen Weg, risikofrei an das
             // Master-Passwort zu kommen (Abschnitt 12.5.1 verlangt einen frischen Scan vor jeder
             // Schlüsseloperation) — der Nutzer muss Biometrie zuerst in der App aktivieren.
-            fail("Biometrische Entsperrung ist nicht aktiviert — bitte in PassVault Next beim Entsperren aktivieren.")
+            fail("Biometrie für Passkeys ist nicht eingerichtet — bitte in PassVault Next unter ⋮ → Einstellungen → „Biometrie für Passkeys“ einrichten.")
             return
         }
 
+        lifecycleScope.launch {
+            // Herkunft prüfen, BEVOR der Nutzer überhaupt einen Scan sieht (Abschnitt 12.5.2).
+            if (!WebAuthnOriginValidator.isCallerAllowedForRpId(caller, options.rp.id)) {
+                fail(originMismatchMessage(caller, options.rp.id))
+                return@launch
+            }
+            authenticateAndCreate(biometricUnlockManager, options, caller)
+        }
+    }
+
+    private fun authenticateAndCreate(
+        biometricUnlockManager: BiometricUnlockManager,
+        options: PublicKeyCredentialCreationOptions,
+        caller: PasskeyCaller,
+    ) {
+        val passkeyRepository = PassVaultApplication.from(this).passkeyRepository
+        if (passkeyRepository == null) {
+            fail("PassVault Next ist noch nicht mit einem Server verbunden.")
+            return
+        }
         biometricUnlockManager.authenticate(this) { result ->
             val password = result.getOrNull()
             if (password == null) {
@@ -93,11 +114,13 @@ class CreatePublicKeyCredentialActivity : FragmentActivity() {
                         userDisplayName = options.user.displayName,
                     )
 
+                    // Bei Browsern ersetzt der Browser `clientDataJSON` durch sein eigenes (dessen
+                    // Hash er im Request mitschickt); die Attestation „none" signiert nichts
+                    // darüber, daher genügt hier das selbst gebaute Objekt.
                     val clientDataJson = WebAuthnOriginValidator.buildClientDataJson(
                         type = "webauthn.create",
                         challenge = options.challenge,
-                        origin = origin,
-                        packageName = callingAppInfo.packageName,
+                        caller = caller,
                     )
 
                     val responseJson = buildRegistrationResponseJson(
@@ -120,6 +143,12 @@ class CreatePublicKeyCredentialActivity : FragmentActivity() {
                 }
             }
         }
+    }
+
+    private fun originMismatchMessage(caller: PasskeyCaller, rpId: String): String = when (caller) {
+        is PasskeyCaller.Browser -> "Die Seite ${caller.host} darf keinen Passkey für $rpId anlegen — abgebrochen."
+        is PasskeyCaller.NativeApp ->
+            "Die App ${caller.packageName} ist nicht mit $rpId verknüpft (Digital Asset Links fehlen oder sind nicht erreichbar) — abgebrochen."
     }
 
     private fun buildRegistrationResponseJson(credentialId: ByteArray, clientDataJson: ByteArray, attestationObject: ByteArray): String {

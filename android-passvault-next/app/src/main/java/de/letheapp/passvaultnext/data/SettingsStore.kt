@@ -29,10 +29,21 @@ class SettingsStore(context: Context) {
         get() = preferences.getBoolean(KEY_AUTO_SIGN_IN, true)
         set(value) = preferences.edit().putBoolean(KEY_AUTO_SIGN_IN, value).apply()
 
+    /**
+     * Dauerhafte Entsperrung (docs/crypto-spec.md Abschnitt 16): ASK/VKs werden Keystore-geschützt
+     * auf dem Gerät abgelegt, damit Autofill und Credential Manager auch nach einem vom System
+     * beendeten Prozess ohne erneute Passwort-Eingabe Einträge anbieten können. Neue Einträge
+     * speichern und Passkeys verwenden verlangt unabhängig davon immer eine Biometrie-Bestätigung.
+     */
+    var keepUnlocked: Boolean
+        get() = preferences.getBoolean(KEY_KEEP_UNLOCKED, true)
+        set(value) = preferences.edit().putBoolean(KEY_KEEP_UNLOCKED, value).apply()
+
     companion object {
         private const val PREFS_NAME = "passvault_next_settings"
         private const val KEY_OFFER_SAVE = "offer_to_save_passwords"
         private const val KEY_AUTO_CREATE_PASSKEYS = "auto_create_passkeys"
         private const val KEY_AUTO_SIGN_IN = "auto_sign_in"
+        private const val KEY_KEEP_UNLOCKED = "keep_unlocked"
     }
 }

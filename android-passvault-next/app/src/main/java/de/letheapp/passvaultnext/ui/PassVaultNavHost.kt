@@ -14,12 +14,14 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import androidx.navigation.compose.rememberNavController
+import kotlinx.coroutines.flow.MutableStateFlow
 import de.letheapp.passvaultnext.PassVaultApplication
+import de.letheapp.passvaultnext.data.BiometricConfirmation
 import de.letheapp.passvaultnext.data.BiometricUnlockManager
 import de.letheapp.passvaultnext.data.CredentialsStore
 import de.letheapp.passvaultnext.data.ExportFileWriter
+import de.letheapp.passvaultnext.data.PasskeyRepository
 import de.letheapp.passvaultnext.data.SessionStatus
-import de.letheapp.passvaultnext.importer.ImportQueueScheduler
 import de.letheapp.passvaultnext.ui.screens.AddressListScreen
 import de.letheapp.passvaultnext.ui.screens.ChangePasswordScreen
 import de.letheapp.passvaultnext.ui.screens.ErrorScreen
@@ -72,6 +74,11 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                             connected = true
                             navController.navigate(ROUTE_UNLOCK) { popUpTo(ROUTE_SERVER_SETUP) { inclusive = true } }
                         }
+                        SessionStatus.UNLOCKED -> {
+                            app.credentialsStore.save(CredentialsStore.ServerCredentials(serverUrl, username, appPassword))
+                            connected = true
+                            navController.navigate(ROUTE_OVERVIEW) { popUpTo(ROUTE_SERVER_SETUP) { inclusive = true } }
+                        }
                         else -> {
                             val message = app.sessionManager!!.state.value.errorMessage
                             app.disconnect()
@@ -118,6 +125,13 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                 }
                 return@composable
             }
+            if (sessionState.status == SessionStatus.UNLOCKED) {
+                // Dauerhaft entsperrte Sitzung (Abschnitt 16) wurde beim Prozessstart wiederhergestellt.
+                LaunchedEffect(Unit) {
+                    navController.navigate(ROUTE_OVERVIEW) { popUpTo(ROUTE_UNLOCK) { inclusive = true } }
+                }
+                return@composable
+            }
             if (sessionState.status == SessionStatus.ERROR) {
                 ErrorScreen(message = sessionState.errorMessage) {
                     app.disconnect()
@@ -140,7 +154,7 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                     }
                 },
                 onUnlocked = {
-                    ImportQueueScheduler.enqueue(activity)
+                    app.refreshInBackground()
                     navController.navigate(ROUTE_OVERVIEW) { popUpTo(ROUTE_UNLOCK) { inclusive = true } }
                 },
             )
@@ -155,14 +169,23 @@ fun PassVaultNavHost(app: PassVaultApplication) {
             }
 
             val vaultState by vaultRepository.state.collectAsState()
-            LaunchedEffect(Unit) { vaultRepository.loadVaults() }
+            LaunchedEffect(Unit) {
+                runCatching { vaultRepository.loadVaults() }
+                app.refreshInBackground()
+            }
 
-            val categoryCounts = remember(vaultState.activeItems) {
-                vaultState.activeItems.groupingBy { it.second.resolvedCategory }.eachCount()
+            val emptyPasskeyState = remember { MutableStateFlow(PasskeyRepository.PasskeyRepositoryState()) }
+            val passkeyState by (app.passkeyRepository?.state ?: emptyPasskeyState).collectAsState()
+            val passkeyCount = passkeyState.credentials.size
+            val categoryCounts = remember(vaultState.activeItems, passkeyCount) {
+                val counts = vaultState.activeItems.groupingBy { it.second.resolvedCategory }.eachCount().toMutableMap()
+                // Echte WebAuthn-Passkeys (Abschnitt 12) zählen in der Kategorie „Passkeys" mit.
+                counts[ItemCategory.PASSKEY] = (counts[ItemCategory.PASSKEY] ?: 0) + passkeyCount
+                counts.toMap()
             }
             OverviewScreen(
                 vaultName = vaultState.activeVaultId?.let { vaultState.displayName(it) },
-                totalCount = vaultState.activeItems.size,
+                totalCount = vaultState.activeItems.size + passkeyCount,
                 categoryCounts = categoryCounts,
                 addressCount = 0,
                 onOpenAll = { navController.navigate("vault_list") },
@@ -170,7 +193,7 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                 onOpenAddresses = { navController.navigate(ROUTE_ADDRESS_LIST) },
                 onNewItem = { category -> navController.navigate(newItemRoute(category)) },
                 onLock = {
-                    session.lock()
+                    app.lockVault()
                     navController.navigate(ROUTE_UNLOCK) { popUpTo(0) }
                 },
             )
@@ -202,7 +225,13 @@ fun PassVaultNavHost(app: PassVaultApplication) {
             }
 
             val vaultState by vaultRepository.state.collectAsState()
-            LaunchedEffect(Unit) { vaultRepository.loadVaults() }
+            val passkeyRepository = app.passkeyRepository
+            val emptyPasskeyState = remember { MutableStateFlow(PasskeyRepository.PasskeyRepositoryState()) }
+            val passkeyState by (passkeyRepository?.state ?: emptyPasskeyState).collectAsState()
+            LaunchedEffect(Unit) {
+                runCatching { vaultRepository.loadVaults() }
+                passkeyRepository?.refresh()
+            }
 
             VaultListScreen(
                 vaults = vaultState.vaults,
@@ -217,12 +246,17 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                 onNewItem = { category -> navController.navigate(newItemRoute(category)) },
                 onDeleteItem = { itemId -> vaultRepository.deleteItem(itemId) },
                 onLock = {
-                    session.lock()
+                    app.lockVault()
                     navController.navigate(ROUTE_UNLOCK) { popUpTo(0) }
                 },
                 onOpenChangePassword = { navController.navigate(ROUTE_CHANGE_PASSWORD) },
                 onOpenImport = { navController.navigate(ROUTE_IMPORT) },
                 onOpenExport = { navController.navigate(ROUTE_EXPORT) },
+                passkeys = passkeyState.credentials,
+                onDeletePasskey = { credentialId ->
+                    passkeyRepository?.deleteCredential(credentialId)
+                        ?: throw IllegalStateException("PassVault Next ist nicht mit einem Server verbunden.")
+                },
                 initialCategory = initialCategory,
             )
         }
@@ -292,7 +326,7 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                 initialCategory = initialCategory,
                 attachments = existingItemId?.let { vaultState.attachmentsByItem[it] } ?: emptyList(),
                 revealUnlocked = sessionState.revealUnlocked,
-                biometricRevealAvailable = biometricManager.isEnabled(),
+                biometricRevealAvailable = BiometricConfirmation.isAvailable(activity) || biometricManager.isEnabled(),
                 onVerifyMasterPasswordForReveal = { password ->
                     try {
                         session.unlock(password)
@@ -303,13 +337,22 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                     }
                 },
                 onRequestBiometricReveal = { onResult ->
-                    biometricManager.authenticate(activity) { result ->
-                        result.onSuccess { password -> de.letheapp.passvaultnext.crypto.SecureBytes.wipe(password) }
-                        onResult(result.map { session.unlockReveal() })
+                    if (BiometricConfirmation.isAvailable(activity)) {
+                        // Reine Anzeige-Freigabe (kein Schlüsselmaterial nötig) — Biometrie-Bestätigung genügt.
+                        BiometricConfirmation.confirm(activity, "Passwörter anzeigen", null) { result ->
+                            onResult(result.map { session.unlockReveal() })
+                        }
+                    } else {
+                        biometricManager.authenticate(activity) { result ->
+                            result.onSuccess { password -> de.letheapp.passvaultnext.crypto.SecureBytes.wipe(password) }
+                            onResult(result.map { session.unlockReveal() })
+                        }
                     }
                 },
                 onSave = { item ->
                     if (existingItem == null || itemId == null || itemId == NEW_ITEM_MARKER) {
+                        // Neue Daten hochladen verlangt immer eine Biometrie-Bestätigung (Abschnitt 16).
+                        BiometricConfirmation.require(activity, "Neuen Eintrag speichern", item.title)
                         vaultRepository.createItem(item)
                     } else {
                         vaultRepository.updateItem(itemId, item)

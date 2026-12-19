@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -12,6 +13,16 @@
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
+    <!--
+      Domain-Abgleich für native Apps (docs/crypto-spec.md Abschnitt 17): Der Abgleich
+      Paketname → Domain (z. B. `de.dhl.paket` → `dhl.de`) wird nur für Apps aus einem
+      vertrauenswürdigen App-Store bzw. für System-Apps zugelassen. Dafür muss PassVault Next die
+      Installationsquelle beliebiger Apps abfragen können — ohne diese Permission sind fremde
+      Pakete ab Android 11 unsichtbar und der Abgleich würde nie greifen.
+    -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
 
     <application
         android:name=".PassVaultApplication"
@@ -69,6 +80,15 @@
           startet (siehe credentials/PassVaultCredentialProviderService.kt) — nicht für den
           Launcher gedacht, daher nicht exportiert.
         -->
+        <!--
+          Biometrie-Bestätigung für den Autofill-„In PassVault speichern?"-Dialog
+          (autofill/AutofillSaveActivity.kt), gestartet aus PassVaultAutofillService.onSaveRequest.
+        -->
+        <activity
+            android:name=".autofill.AutofillSaveActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity
             android:name=".credentials.GetPasswordCredentialActivity"
             android:exported="false"
@@ -99,6 +119,9 @@
             <intent-filter>
                 <action android:name="android.service.credentials.CredentialProviderService" />
             </intent-filter>
+            <meta-data
+                android:name="android.credentials.provider"
+                android:resource="@xml/credential_provider" />
         </service>
 
     </application>

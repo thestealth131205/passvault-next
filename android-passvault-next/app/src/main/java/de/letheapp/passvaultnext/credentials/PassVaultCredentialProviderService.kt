@@ -1,5 +1,6 @@
 package de.letheapp.passvaultnext.credentials
 
+import android.net.Uri
 import android.os.CancellationSignal
 import android.os.OutcomeReceiver
 import androidx.credentials.exceptions.ClearCredentialException
@@ -14,6 +15,7 @@ import androidx.credentials.provider.BeginGetCredentialRequest
 import androidx.credentials.provider.BeginGetCredentialResponse
 import androidx.credentials.provider.BeginGetPasswordOption
 import androidx.credentials.provider.BeginGetPublicKeyCredentialOption
+import androidx.credentials.provider.CallingAppInfo
 import androidx.credentials.provider.CreateEntry
 import androidx.credentials.provider.CredentialEntry
 import androidx.credentials.provider.CredentialProviderService
@@ -25,6 +27,10 @@ import de.letheapp.passvaultnext.PassVaultApplication
 import de.letheapp.passvaultnext.data.BiometricUnlockManager
 import de.letheapp.passvaultnext.data.SessionStatus
 import de.letheapp.passvaultnext.data.SettingsStore
+import de.letheapp.passvaultnext.matching.AppMatchPolicy
+import de.letheapp.passvaultnext.matching.DomainMatcher
+import de.letheapp.passvaultnext.matching.MatchTarget
+import de.letheapp.passvaultnext.matching.PrivilegedBrowsers
 
 /**
  * Credential-Manager-Provider für Passwort- und Passkey-Credentials (Schritt 3 des Bauplans,
@@ -32,8 +38,9 @@ import de.letheapp.passvaultnext.data.SettingsStore
  *
  * Für normale Passwort-Credentials greift dieser Service auf denselben entschlüsselten
  * Tresor-Zustand zu wie [de.letheapp.passvaultnext.autofill.PassVaultAutofillService] und die
- * UI — keine eigene Netzwerk-/Krypto-Logik. Für `publicKey`-Optionen liefert er nur Metadaten aus
- * [de.letheapp.passvaultnext.data.PasskeyRepository]s lokalem Cache (keine Biometrie/Signatur an
+ * UI — keine eigene Netzwerk-/Krypto-Logik — und gleicht über denselben [DomainMatcher] ab
+ * (Basis-Domain bzw. Paketname, Abschnitt 17). Für `publicKey`-Optionen liefert er nur Metadaten
+ * aus [de.letheapp.passvaultnext.data.PasskeyRepository]s lokalem Cache (keine Biometrie/Signatur an
  * dieser Stelle); die eigentliche Schlüsseloperation (inkl. `rp_id`/Origin-Prüfung und
  * Biometrie-Scan) passiert erst in [CreatePublicKeyCredentialActivity]/[GetPublicKeyCredentialActivity],
  * nachdem der Nutzer einen Eintrag im Systemdialog ausgewählt hat.
@@ -50,21 +57,28 @@ class PassVaultCredentialProviderService : CredentialProviderService() {
         val vaultRepository = app.vaultRepository
         val passkeyRepository = app.passkeyRepository
 
-        if (session == null || vaultRepository == null || session.state.value.status != SessionStatus.UNLOCKED) {
-            callback.onResult(BeginGetCredentialResponse(credentialEntries = emptyList(), actions = emptyList()))
-            return
-        }
+        // Passwörter nur aus einem entsperrten Tresor; Passkey-Metadaten liegen dagegen im eigenen
+        // lokalen Cache und können immer angeboten werden — die eigentliche Signatur verlangt in
+        // [GetPublicKeyCredentialActivity] ohnehin jedes Mal einen Biometrie-Scan.
+        val vaultUnlocked = session != null && vaultRepository != null && session.state.value.status == SessionStatus.UNLOCKED
 
         val autoSignIn = SettingsStore(this).autoSignIn
+        // Wofür werden Passwörter gesucht? Ohne sicher bestimmbares Ziel werden keine Passwörter
+        // angeboten — nie einfach alle (docs/crypto-spec.md Abschnitt 17).
+        val passwordTarget = request.callingAppInfo?.let { passwordMatchTarget(it) }
         val entries = mutableListOf<CredentialEntry>()
         for (option in request.beginGetCredentialOptions) {
             when (option) {
                 is BeginGetPasswordOption -> {
-                    for ((itemId, item) in vaultRepository.state.value.decryptedItems) {
+                    if (!vaultUnlocked || vaultRepository == null || passwordTarget == null) continue
+                    val candidates = vaultRepository.state.value.decryptedItems.entries
+                        .sortedWith(compareBy({ it.value.title.lowercase() }, { it.value.username.lowercase() }))
+                    for ((itemId, item) in candidates) {
                         // Nur Logins anbieten (Abschnitt 7.1) — keine Pins/Notizen/Passkey-Notizen.
                         if (!item.resolvedCategory.isAutofillCandidate || item.password.isEmpty()) {
                             continue
                         }
+                        if (!DomainMatcher.matches(item, passwordTarget)) continue
                         val pendingIntent = GetPasswordCredentialActivity.buildPendingIntent(this, itemId)
                         val entry = PasswordCredentialEntry.Builder(
                             this,
@@ -125,14 +139,15 @@ class PassVaultCredentialProviderService : CredentialProviderService() {
         callback: OutcomeReceiver<BeginCreateCredentialResponse, CreateCredentialException>,
     ) {
         val app = PassVaultApplication.from(this)
-        val vaultRepository = app.vaultRepository
-        if (vaultRepository?.state?.value?.activeVaultId == null) {
-            callback.onError(CreateCredentialUnsupportedException("Tresor ist gesperrt — bitte zuerst in PassVault Next entsperren."))
-            return
-        }
 
         val pendingIntent = when (request) {
-            is BeginCreatePasswordCredentialRequest -> CreatePasswordCredentialActivity.buildPendingIntent(this)
+            is BeginCreatePasswordCredentialRequest -> {
+                if (app.vaultRepository == null || app.sessionManager?.state?.value?.isUnlocked != true) {
+                    callback.onError(CreateCredentialUnsupportedException("Tresor ist gesperrt — bitte zuerst in PassVault Next entsperren."))
+                    return
+                }
+                CreatePasswordCredentialActivity.buildPendingIntent(this)
+            }
             is BeginCreatePublicKeyCredentialRequest -> {
                 if (!SettingsStore(this).autoCreatePasskeys) {
                     callback.onError(
@@ -153,7 +168,7 @@ class PassVaultCredentialProviderService : CredentialProviderService() {
                 if (!BiometricUnlockManager(this).isEnabled()) {
                     callback.onError(
                         CreateCredentialUnsupportedException(
-                            "Biometrische Entsperrung ist nicht aktiviert — bitte in PassVault Next beim Entsperren aktivieren, um Passkeys zu speichern.",
+                            "Biometrie für Passkeys ist nicht eingerichtet — bitte in PassVault Next unter ⋮ → Einstellungen → „Biometrie für Passkeys“ einrichten.",
                         ),
                     )
                     return
@@ -168,6 +183,30 @@ class PassVaultCredentialProviderService : CredentialProviderService() {
 
         val createEntry = CreateEntry("PassVault Next", pendingIntent)
         callback.onResult(BeginCreateCredentialResponse(createEntries = listOf(createEntry)))
+    }
+
+    /**
+     * Ziel für den Passwort-Abgleich: bei einem Browser aus [PrivilegedBrowsers] die Domain der
+     * Webseite, sonst die anfragende App selbst (inkl. Paketnamen-Abgleich, falls
+     * [AppMatchPolicy] ihn zulässt). Ein Browser, der eine Origin behauptet, aber nicht auf der
+     * Liste steht, bekommt gar nichts angeboten.
+     */
+    private fun passwordMatchTarget(callingAppInfo: CallingAppInfo): MatchTarget? {
+        if (callingAppInfo.isOriginPopulated()) {
+            val origin = try {
+                callingAppInfo.getOrigin(PrivilegedBrowsers.allowlistJson(this))
+            } catch (e: Exception) {
+                null
+            } ?: return null
+            val host = try {
+                Uri.parse(origin).host
+            } catch (e: Exception) {
+                null
+            } ?: return null
+            return MatchTarget.Web(host)
+        }
+        if (PrivilegedBrowsers.isBrowser(this, callingAppInfo.packageName)) return null
+        return AppMatchPolicy.targetFor(this, callingAppInfo.packageName)
     }
 
     /**

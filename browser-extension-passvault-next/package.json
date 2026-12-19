@@ -1,7 +1,7 @@
 {
     "name": "passvault-next-browser-extension",
     "description": "PassVault Next — Manifest-V3-Browser-Erweiterung (Chrome, Brave, Edge): Formular-Erkennung, Speichern-Prompt, Autofill, Passkey-Vorbereitung.",
-    "version": "0.1.5",
+    "version": "0.1.6",
     "license": "MIT",
     "private": true,
     "type": "module",

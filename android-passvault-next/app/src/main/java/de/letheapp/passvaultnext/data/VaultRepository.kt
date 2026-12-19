@@ -60,7 +60,11 @@ data class VaultState(
  * [KeyHierarchy.encryptItem], bevor er die API erreicht. Entspricht
  * nextcloud-passvault-next/src/stores/vault.ts.
  */
-class VaultRepository(private val api: PassVaultApi, private val session: SessionManager) {
+class VaultRepository(
+    private val api: PassVaultApi,
+    private val session: SessionManager,
+    private val persistence: SessionPersistence,
+) {
     private val _state = MutableStateFlow(VaultState())
     val state: StateFlow<VaultState> = _state.asStateFlow()
 
@@ -68,10 +72,13 @@ class VaultRepository(private val api: PassVaultApi, private val session: Sessio
         _state.value = _state.value.copy(loading = true)
         try {
             val response = api.listVaults()
+            ensureVaultKeys(response.vaults)
             _state.value = _state.value.copy(vaults = response.vaults, vaultNames = decryptVaultNames(response.vaults))
             val activeVaultId = _state.value.activeVaultId
-            if (activeVaultId == null && response.vaults.isNotEmpty()) {
+            if ((activeVaultId == null || response.vaults.none { it.vaultId == activeVaultId }) && response.vaults.isNotEmpty()) {
                 selectVault(response.vaults.first().vaultId)
+            } else {
+                persistCache()
             }
         } finally {
             _state.value = _state.value.copy(loading = false)
@@ -79,20 +86,121 @@ class VaultRepository(private val api: PassVaultApi, private val session: Sessio
     }
 
     suspend fun selectVault(vaultId: String) {
-        val vk = session.vaultKeyOrThrow(vaultId)
+        session.vaultKeyOrThrow(vaultId)
         _state.value = _state.value.copy(activeVaultId = vaultId, loading = true)
         try {
             val response = api.listItems(vaultId)
-            val decrypted = response.items.associate { item ->
-                item.itemId to KeyHierarchy.decryptItem(vk, vaultId, item.itemId, Base64Codec.decode(item.blob))
-            }
-            _state.value = _state.value.copy(
-                itemsByVault = _state.value.itemsByVault + (vaultId to response.items),
-                decryptedItems = _state.value.decryptedItems + decrypted,
-            )
+            applyVaultItems(vaultId, response.items)
+            persistCache()
         } finally {
             _state.value = _state.value.copy(loading = false)
         }
+    }
+
+    /**
+     * Lädt Tresore UND die Einträge aller Tresore (nicht nur des aktiven) — Grundlage dafür, dass
+     * Autofill/Credential Manager Zugangsdaten aus jedem Tresor anbieten können. Entpackt dabei
+     * auch VKs von Tresoren, die auf einem anderen Gerät angelegt oder rotiert wurden.
+     */
+    suspend fun refreshAllVaults() {
+        val vaults = api.listVaults().vaults
+        ensureVaultKeys(vaults)
+        val vaultIds = vaults.map { it.vaultId }.toSet()
+
+        val removedItemIds = _state.value.itemsByVault
+            .filterKeys { it !in vaultIds }
+            .values.flatten().map { it.itemId }.toSet()
+        val currentActive = _state.value.activeVaultId
+        _state.value = _state.value.copy(
+            vaults = vaults,
+            vaultNames = decryptVaultNames(vaults),
+            itemsByVault = _state.value.itemsByVault.filterKeys { it in vaultIds },
+            decryptedItems = _state.value.decryptedItems - removedItemIds,
+            activeVaultId = if (currentActive != null && currentActive in vaultIds) currentActive else vaults.firstOrNull()?.vaultId,
+        )
+
+        for (vault in vaults) {
+            if (!session.hasVaultKey(vault.vaultId)) continue
+            val response = api.listItems(vault.vaultId)
+            applyVaultItems(vault.vaultId, response.items)
+        }
+        persistCache()
+    }
+
+    /**
+     * Stellt den zuletzt bekannten Tresor-Stand aus dem Keystore-geschützten Cache wieder her
+     * (dauerhafte Entsperrung, Abschnitt 16) — sofort und ohne Netzwerk, damit Autofill nach
+     * einem Prozess-Neustart direkt antworten kann. Der Server-Abgleich folgt über [refreshAllVaults].
+     */
+    fun restoreFromCache() {
+        val cache = persistence.loadVaultCache() ?: return
+        _state.value = VaultState(
+            vaults = cache.vaults,
+            activeVaultId = cache.activeVaultId,
+            vaultNames = runCatching { decryptVaultNames(cache.vaults) }.getOrDefault(emptyMap()),
+        )
+        for ((vaultId, items) in cache.itemsByVault) {
+            if (session.hasVaultKey(vaultId)) {
+                applyVaultItems(vaultId, items)
+            }
+        }
+    }
+
+    /** Entpackt fehlende oder geänderte VKs (anderswo angelegter/rotierter Tresor) mit dem ASK. */
+    private fun ensureVaultKeys(vaults: List<VaultDto>) {
+        val ask = session.state.value.ask ?: return
+        for (vault in vaults) {
+            try {
+                val vk = KeyHierarchy.unwrapVaultKey(ask, vault.vaultId, Base64Codec.decode(vault.vkBlob))
+                val known = session.state.value.vaultKeys[vault.vaultId]
+                if (known == null || !known.contentEquals(vk)) {
+                    session.registerVaultKey(vault.vaultId, vk)
+                }
+            } catch (e: Exception) {
+                // Nicht entpackbarer VK — Tresor bleibt ohne Schlüssel, seine Einträge werden übersprungen.
+            }
+        }
+    }
+
+    /**
+     * Ersetzt die entschlüsselten Einträge eines Tresors durch [items]. Ein einzelner nicht
+     * entschlüsselbarer Eintrag wird übersprungen, statt den ganzen Tresor unlesbar zu machen.
+     */
+    private fun applyVaultItems(vaultId: String, items: List<ItemDto>) {
+        val vk = session.vaultKeyOrThrow(vaultId)
+        val previousIds = (_state.value.itemsByVault[vaultId] ?: emptyList()).map { it.itemId }.toSet()
+        val decrypted = mutableMapOf<String, ItemPlaintext>()
+        for (item in items) {
+            try {
+                decrypted[item.itemId] = KeyHierarchy.decryptItem(vk, vaultId, item.itemId, Base64Codec.decode(item.blob))
+            } catch (e: Exception) {
+                // übersprungen
+            }
+        }
+        _state.value = _state.value.copy(
+            itemsByVault = _state.value.itemsByVault + (vaultId to items),
+            decryptedItems = (_state.value.decryptedItems - previousIds) + decrypted,
+        )
+    }
+
+    /** Schreibt den aktuellen (VK-verschlüsselten) Tresor-Stand in den Cache, sofern dauerhafte Entsperrung aktiv ist. */
+    private fun persistCache() {
+        if (!persistence.isEnabled || !session.state.value.isUnlocked) return
+        val current = _state.value
+        runCatching {
+            persistence.saveVaultCache(
+                VaultCacheSnapshot(
+                    vaults = current.vaults,
+                    activeVaultId = current.activeVaultId,
+                    itemsByVault = current.itemsByVault,
+                ),
+            )
+        }
+    }
+
+    /** Leert den RAM-Zustand (beim Sperren). */
+    fun clear() {
+        _state.value = VaultState()
     }
 
     /**
@@ -136,6 +244,7 @@ class VaultRepository(private val api: PassVaultApi, private val session: Sessio
             },
             vaultNames = _state.value.vaultNames + (vaultId to normalized),
         )
+        persistCache()
     }
 
     suspend fun createVault(name: String): String {
@@ -153,19 +262,23 @@ class VaultRepository(private val api: PassVaultApi, private val session: Sessio
 
     private suspend fun loadVaultsOnly() {
         val vaults = api.listVaults().vaults
+        ensureVaultKeys(vaults)
         _state.value = _state.value.copy(vaults = vaults, vaultNames = decryptVaultNames(vaults))
     }
 
     suspend fun deleteVault(vaultId: String) {
         api.deleteVault(vaultId)
+        val removedItemIds = (_state.value.itemsByVault[vaultId] ?: emptyList()).map { it.itemId }.toSet()
         val newItemsByVault = _state.value.itemsByVault - vaultId
         val newActiveVaultId = if (_state.value.activeVaultId == vaultId) null else _state.value.activeVaultId
         _state.value = _state.value.copy(
             vaults = _state.value.vaults.filter { it.vaultId != vaultId },
             vaultNames = _state.value.vaultNames - vaultId,
             itemsByVault = newItemsByVault,
+            decryptedItems = _state.value.decryptedItems - removedItemIds,
             activeVaultId = newActiveVaultId,
         )
+        persistCache()
     }
 
     suspend fun createItem(item: ItemPlaintext) {
@@ -199,9 +312,11 @@ class VaultRepository(private val api: PassVaultApi, private val session: Sessio
             if (e.code != "item_already_exists") throw e
         }
 
+        _state.value = _state.value.copy(decryptedItems = _state.value.decryptedItems + (itemId to item))
         if (_state.value.activeVaultId == vaultId) {
-            _state.value = _state.value.copy(decryptedItems = _state.value.decryptedItems + (itemId to item))
             refreshActiveVaultMetadata()
+        } else {
+            refreshVaultMetadata(vaultId)
         }
     }
 
@@ -225,6 +340,7 @@ class VaultRepository(private val api: PassVaultApi, private val session: Sessio
             attachmentsByItem = _state.value.attachmentsByItem - itemId,
             itemsByVault = _state.value.itemsByVault + (vaultId to (_state.value.itemsByVault[vaultId] ?: emptyList()).filter { it.itemId != itemId }),
         )
+        persistCache()
     }
 
     /** Lädt die Metadaten (ohne Inhalt) aller Anhänge eines Eintrags (Abschnitt 7). */
@@ -375,8 +491,13 @@ class VaultRepository(private val api: PassVaultApi, private val session: Sessio
 
     private suspend fun refreshActiveVaultMetadata() {
         val vaultId = _state.value.activeVaultId ?: return
+        refreshVaultMetadata(vaultId)
+    }
+
+    private suspend fun refreshVaultMetadata(vaultId: String) {
         val response = api.listItems(vaultId)
         _state.value = _state.value.copy(itemsByVault = _state.value.itemsByVault + (vaultId to response.items))
+        persistCache()
     }
 
     private fun requireActiveVaultId(): String =

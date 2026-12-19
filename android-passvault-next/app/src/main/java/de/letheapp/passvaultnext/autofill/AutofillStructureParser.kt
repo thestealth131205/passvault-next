@@ -11,6 +11,8 @@ data class AutofillFormFields(
     val domainOrPackage: String,
     val filledUsername: String?,
     val filledPassword: String?,
+    /** `true`, wenn [domainOrPackage] eine Web-Domain ist (Browser/WebView), sonst ein Paketname. */
+    val isWeb: Boolean = false,
 )
 
 /**
@@ -27,19 +29,18 @@ object AutofillStructureParser {
         var passwordFieldId: AutofillId? = null
         var filledUsername: String? = null
         var filledPassword: String? = null
-        var domainOrPackage: String = ""
+        // Domain des Dokuments, in dem das Login-Feld liegt (nächstgelegener Vorfahr mit
+        // `webDomain`). Bei eingebetteten iFrames ist das die Domain des iFrames, nicht die
+        // irgendeines anderen Knotens auf der Seite (docs/crypto-spec.md Abschnitt 17.1).
+        var passwordWebDomain: String? = null
+        var usernameWebDomain: String? = null
+        var firstWebDomain: String? = null
 
         for (i in 0 until structure.windowNodeCount) {
-            val windowNode = structure.getWindowNodeAt(i)
-            if (domainOrPackage.isEmpty()) {
-                domainOrPackage = windowNode.title?.toString()?.substringBefore('/') ?: ""
-            }
-            val root = windowNode.rootViewNode ?: continue
-            visit(root) { node ->
-                val webDomain = node.webDomain
-                if (!webDomain.isNullOrBlank()) {
-                    domainOrPackage = webDomain
-                }
+            val root = structure.getWindowNodeAt(i).rootViewNode ?: continue
+            visit(root, null) { node, inheritedWebDomain ->
+                val webDomain = node.webDomain?.takeIf { it.isNotBlank() } ?: inheritedWebDomain
+                if (firstWebDomain == null && webDomain != null) firstWebDomain = webDomain
 
                 val hints = node.autofillHints
                 val isPasswordField = hints?.any { it == View.AUTOFILL_HINT_PASSWORD } == true ||
@@ -50,19 +51,31 @@ object AutofillStructureParser {
 
                 if (isPasswordField && passwordFieldId == null) {
                     passwordFieldId = node.autofillId
+                    passwordWebDomain = webDomain
                     filledPassword = node.autofillValue?.let { if (it.isText) it.textValue.toString() else null }
                 } else if (isUsernameField && usernameFieldId == null) {
                     usernameFieldId = node.autofillId
+                    usernameWebDomain = webDomain
                     filledUsername = node.autofillValue?.let { if (it.isText) it.textValue.toString() else null }
                 }
+                webDomain
             }
         }
 
-        if (domainOrPackage.isEmpty()) {
-            domainOrPackage = structure.activityComponent?.packageName ?: ""
+        val webDomain = passwordWebDomain ?: usernameWebDomain ?: firstWebDomain
+        if (webDomain != null) {
+            return AutofillFormFields(usernameFieldId, passwordFieldId, webDomain, filledUsername, filledPassword, isWeb = true)
         }
 
-        return AutofillFormFields(usernameFieldId, passwordFieldId, domainOrPackage, filledUsername, filledPassword)
+        // Native App: Paketname der Activity. Der Fenstertitel ist dafür ungeeignet (oft ein
+        // lesbarer Name wie „DHL") und dient nur als letzter Ausweg.
+        val packageName = structure.activityComponent?.packageName
+            ?: (0 until structure.windowNodeCount)
+                .firstNotNullOfOrNull { index ->
+                    structure.getWindowNodeAt(index).title?.toString()?.substringBefore('/')?.takeIf { it.isNotBlank() }
+                }
+            ?: ""
+        return AutofillFormFields(usernameFieldId, passwordFieldId, packageName, filledUsername, filledPassword, isWeb = false)
     }
 
     /**
@@ -115,10 +128,18 @@ object AutofillStructureParser {
         return isTextPassword || isNumberPassword
     }
 
-    private fun visit(node: AssistStructure.ViewNode, action: (AssistStructure.ViewNode) -> Unit) {
-        action(node)
+    /**
+     * Tiefensuche über den View-Baum. [action] bekommt die vom Vorfahren geerbte Web-Domain und
+     * liefert die Domain zurück, die an die Kinder weitergegeben wird.
+     */
+    private fun visit(
+        node: AssistStructure.ViewNode,
+        inheritedWebDomain: String?,
+        action: (AssistStructure.ViewNode, String?) -> String?,
+    ) {
+        val domainForChildren = action(node, inheritedWebDomain)
         for (i in 0 until node.childCount) {
-            visit(node.getChildAt(i), action)
+            visit(node.getChildAt(i), domainForChildren, action)
         }
     }
 }

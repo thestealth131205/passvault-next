@@ -111,6 +111,10 @@ object KeyHierarchy {
         return ask to vaultKeys
     }
 
+    /** Entpackt einen einzelnen VK mit dem ASK (Abschnitt 5) — z. B. für anderswo angelegte oder rotierte Tresore. */
+    fun unwrapVaultKey(ask: ByteArray, vaultId: String, vkBlob: ByteArray): ByteArray =
+        AesGcm.decryptEnvelope(ask, vkBlob, Constants.aadVaultKey(vaultId))
+
     /** Baut den Request für den Master-Passwort-Wechsel (Abschnitt 6): ASK bleibt unverändert. */
     fun buildPasswordChange(
         userId: String,

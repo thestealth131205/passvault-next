@@ -40,19 +40,62 @@ data class SessionState(
 
 /**
  * Hält den gesamten PassVault-Sitzungszustand inklusive des nach Entsperren entschlüsselten
- * Schlüsselmaterials (ASK, VK je Tresor) ausschließlich im Prozessspeicher (kein Disk-Cache) —
- * nach Prozess-Tod ist der Tresor wieder gesperrt, wie von docs/crypto-spec.md Abschnitt 11
- * verlangt. `MK`/`AK`/`AWK` werden hier absichtlich gar nicht erst im State gehalten, nur
- * transient innerhalb der jeweiligen Aktion, und per [SecureBytes.wipe] überschrieben, sobald sie
- * nicht mehr gebraucht werden. Entspricht nextcloud-passvault-next/src/stores/session.ts.
+ * Schlüsselmaterials (ASK, VK je Tresor) im Prozessspeicher. Standardverhalten nach
+ * docs/crypto-spec.md Abschnitt 11 wäre: nach Prozess-Tod ist der Tresor wieder gesperrt. Ist die
+ * dauerhafte Entsperrung aktiv (Abschnitt 16, [SessionPersistence]), wird ASK/VK zusätzlich
+ * Keystore-geschützt auf dem Gerät abgelegt und beim nächsten Prozessstart über
+ * [restorePersisted] ohne Nutzerinteraktion wiederhergestellt. `MK`/`AK`/`AWK` werden in keinem
+ * Fall im State gehalten oder abgelegt, nur transient innerhalb der jeweiligen Aktion, und per
+ * [SecureBytes.wipe] überschrieben, sobald sie nicht mehr gebraucht werden. Entspricht
+ * nextcloud-passvault-next/src/stores/session.ts.
  */
-class SessionManager(private val api: PassVaultApi) {
+class SessionManager(private val api: PassVaultApi, private val persistence: SessionPersistence) {
     private val _state = MutableStateFlow(SessionState())
     val state: StateFlow<SessionState> = _state.asStateFlow()
 
-    /** Lädt beim App-Start die KDF-Parameter des aktuellen Nextcloud-Benutzers. */
+    /**
+     * Stellt eine dauerhaft entsperrte Sitzung (Abschnitt 16) wieder her, ohne Server-Aufruf.
+     * Liefert `true`, wenn der Tresor danach entsperrt ist. Die Klartext-Anzeige von Passwörtern
+     * ([SessionState.revealUnlocked]) bleibt dabei bewusst gesperrt.
+     */
+    fun restorePersisted(userId: String): Boolean {
+        val snapshot = persistence.loadSession(userId) ?: return false
+        _state.value = SessionState(
+            status = SessionStatus.UNLOCKED,
+            userId = snapshot.userId,
+            userSalt = snapshot.userSalt,
+            kdfParams = snapshot.kdfParams,
+            ask = snapshot.ask,
+            vaultKeys = snapshot.vaultKeys,
+        )
+        return true
+    }
+
+    /** Wendet eine geänderte Einstellung [SettingsStore.keepUnlocked] sofort an. */
+    fun applyPersistenceSetting() {
+        if (persistence.isEnabled) {
+            persistIfEnabled()
+        } else {
+            persistence.clear()
+        }
+    }
+
+    private fun persistIfEnabled() {
+        val current = _state.value
+        val ask = current.ask ?: return
+        val userSalt = current.userSalt ?: return
+        val kdfParams = current.kdfParams ?: return
+        if (current.status != SessionStatus.UNLOCKED || !persistence.isEnabled) return
+        persistence.saveSession(SessionSnapshot(current.userId, userSalt, kdfParams, ask, current.vaultKeys))
+    }
+
+    /**
+     * Lädt beim App-Start die KDF-Parameter des aktuellen Nextcloud-Benutzers. Eine bereits
+     * (z. B. über [restorePersisted]) entsperrte Sitzung bleibt dabei entsperrt.
+     */
     suspend fun init(userId: String) {
         _state.value = _state.value.copy(userId = userId)
+        if (_state.value.status == SessionStatus.UNLOCKED) return
         try {
             val params: AuthParamsResponse = api.authParams()
             if (!params.registered || params.userSalt == null || params.kdfVersion == null || params.kdfParams == null) {
@@ -97,6 +140,7 @@ class SessionManager(private val api: PassVaultApi) {
             status = SessionStatus.UNLOCKED,
         )
         SecureBytes.wipe(built.ak)
+        persistIfEnabled()
     }
 
     /** Login/Entsperren nach Abschnitt 5. */
@@ -117,13 +161,18 @@ class SessionManager(private val api: PassVaultApi) {
                 vaults,
             )
             _state.value = _state.value.copy(ask = ask, vaultKeys = vaultKeys, status = SessionStatus.UNLOCKED)
+            persistIfEnabled()
         } finally {
             loginKeys.wipe()
         }
     }
 
-    /** Sperrt den Tresor wieder: löscht ASK/VK aus dem Speicher, KDF-Parameter bleiben erhalten. */
+    /**
+     * Sperrt den Tresor wieder: löscht ASK/VK aus dem Speicher und — bei dauerhafter Entsperrung —
+     * auch die Keystore-geschützte Kopie auf dem Gerät. KDF-Parameter bleiben erhalten.
+     */
     fun lock() {
+        persistence.clear()
         val current = _state.value
         SecureBytes.wipe(current.ask)
         current.vaultKeys.values.forEach { SecureBytes.wipe(it) }
@@ -146,7 +195,10 @@ class SessionManager(private val api: PassVaultApi) {
 
     fun registerVaultKey(vaultId: String, vk: ByteArray) {
         _state.value = _state.value.copy(vaultKeys = _state.value.vaultKeys + (vaultId to vk))
+        persistIfEnabled()
     }
+
+    fun hasVaultKey(vaultId: String): Boolean = _state.value.vaultKeys.containsKey(vaultId)
 
     fun vaultKeyOrThrow(vaultId: String): ByteArray =
         _state.value.vaultKeys[vaultId]
@@ -185,6 +237,7 @@ class SessionManager(private val api: PassVaultApi) {
             SecureBytes.wipe(result.oldAk, result.newAk)
         }
 
-        _state.value = current.copy(userSalt = result.newUserSalt, kdfParams = result.newKdfParams)
+        _state.value = _state.value.copy(userSalt = result.newUserSalt, kdfParams = result.newKdfParams)
+        persistIfEnabled()
     }
 }
