@@ -13,6 +13,8 @@ data class AutofillFormFields(
     val filledPassword: String?,
     /** `true`, wenn [domainOrPackage] eine Web-Domain ist (Browser/WebView), sonst ein Paketname. */
     val isWeb: Boolean = false,
+    /** Eingabefeld für einen Zwei-Faktor-Code (TOTP, docs/crypto-spec.md Abschnitt 19). */
+    val otpFieldId: AutofillId? = null,
 )
 
 /**
@@ -27,6 +29,7 @@ object AutofillStructureParser {
     fun parse(structure: AssistStructure): AutofillFormFields {
         var usernameFieldId: AutofillId? = null
         var passwordFieldId: AutofillId? = null
+        var otpFieldId: AutofillId? = null
         var filledUsername: String? = null
         var filledPassword: String? = null
         // Domain des Dokuments, in dem das Login-Feld liegt (nächstgelegener Vorfahr mit
@@ -34,6 +37,7 @@ object AutofillStructureParser {
         // irgendeines anderen Knotens auf der Seite (docs/crypto-spec.md Abschnitt 17.1).
         var passwordWebDomain: String? = null
         var usernameWebDomain: String? = null
+        var otpWebDomain: String? = null
         var firstWebDomain: String? = null
 
         for (i in 0 until structure.windowNodeCount) {
@@ -42,10 +46,20 @@ object AutofillStructureParser {
                 val webDomain = node.webDomain?.takeIf { it.isNotBlank() } ?: inheritedWebDomain
                 if (firstWebDomain == null && webDomain != null) firstWebDomain = webDomain
 
-                val isPasswordField = isPasswordField(node)
-                val isUsernameField = !isPasswordField && isUsernameField(node)
+                // Reihenfolge: ausdrücklich als Einmalcode markierte Felder (`one-time-code`)
+                // vor Passwortfeldern, Schlüsselwort-Heuristik nur für Nicht-Passwortfelder und
+                // vor der Benutzername-Heuristik (Feld-IDs wie `login-otp` sonst als Benutzername).
+                val isExplicitOtpField = isExplicitOtpField(node)
+                val isPasswordField = !isExplicitOtpField && isPasswordField(node)
+                val isOtpField = isExplicitOtpField || (!isPasswordField && isLikelyOtpField(node))
+                val isUsernameField = !isPasswordField && !isOtpField && isUsernameField(node)
 
-                if (isPasswordField && passwordFieldId == null) {
+                if (isOtpField) {
+                    if (otpFieldId == null) {
+                        otpFieldId = node.autofillId
+                        otpWebDomain = webDomain
+                    }
+                } else if (isPasswordField && passwordFieldId == null) {
                     passwordFieldId = node.autofillId
                     passwordWebDomain = webDomain
                     filledPassword = node.autofillValue?.let { if (it.isText) it.textValue.toString() else null }
@@ -58,9 +72,12 @@ object AutofillStructureParser {
             }
         }
 
-        val webDomain = passwordWebDomain ?: usernameWebDomain ?: firstWebDomain
+        val webDomain = passwordWebDomain ?: usernameWebDomain ?: otpWebDomain ?: firstWebDomain
         if (webDomain != null) {
-            return AutofillFormFields(usernameFieldId, passwordFieldId, webDomain, filledUsername, filledPassword, isWeb = true)
+            return AutofillFormFields(
+                usernameFieldId, passwordFieldId, webDomain, filledUsername, filledPassword,
+                isWeb = true, otpFieldId = otpFieldId,
+            )
         }
 
         // Native App: Paketname der Activity. Der Fenstertitel ist dafür ungeeignet (oft ein
@@ -71,7 +88,61 @@ object AutofillStructureParser {
                     structure.getWindowNodeAt(index).title?.toString()?.substringBefore('/')?.takeIf { it.isNotBlank() }
                 }
             ?: ""
-        return AutofillFormFields(usernameFieldId, passwordFieldId, packageName, filledUsername, filledPassword, isWeb = false)
+        return AutofillFormFields(
+            usernameFieldId, passwordFieldId, packageName, filledUsername, filledPassword,
+            isWeb = false, otpFieldId = otpFieldId,
+        )
+    }
+
+    /**
+     * Ausdrücklich als Einmalcode gekennzeichnete Felder: Android-Hints (`smsOTPCode`,
+     * `2faAppOTPCode`, jeweils auch mit Ziffer für Einzelziffer-Felder), HTML
+     * `autocomplete="one-time-code"` bzw. Chromiums Feldtyp `ONE_TIME_CODE`.
+     */
+    private fun isExplicitOtpField(node: AssistStructure.ViewNode): Boolean {
+        if (isNonFillableHtmlInput(node)) return false
+        val hints = node.autofillHints.orEmpty().map { it.lowercase() }
+        if (hints.any { hint -> OTP_HINT_PREFIXES.any { hint.startsWith(it) } }) return true
+        val autocomplete = htmlAttribute(node, "autocomplete")?.lowercase().orEmpty()
+        if (autocomplete.split(' ').any { it == "one-time-code" }) return true
+        val computed = listOfNotNull(
+            htmlAttribute(node, "ua-autofill-hints"),
+            htmlAttribute(node, "computed-autofill-hints"),
+            htmlAttribute(node, "crowdsourcing-autofill-hints"),
+        ).joinToString(",").uppercase()
+        return computed.split(',', ' ').any { it.trim() == "ONE_TIME_CODE" }
+    }
+
+    /**
+     * Heuristik für Code-Felder ohne Kennzeichnung: Text-/Zahlenfeld, dessen Hint, Ressourcen-ID,
+     * Label oder HTML-`name`/`id`/`placeholder` auf einen Einmalcode hinweist (z. B. „TOTP",
+     * „otp", „2FA", „Bestätigungscode", „Authenticator").
+     */
+    private fun isLikelyOtpField(node: AssistStructure.ViewNode): Boolean {
+        if (isNonFillableHtmlInput(node)) return false
+        val htmlType = htmlAttribute(node, "type")?.lowercase()
+        val isEligible = if (node.htmlInfo != null && node.inputType == 0) {
+            node.htmlInfo?.tag?.lowercase() == "input" && (htmlType == null || htmlType in OTP_HTML_TYPES)
+        } else {
+            val inputClass = node.inputType and android.text.InputType.TYPE_MASK_CLASS
+            inputClass == android.text.InputType.TYPE_CLASS_TEXT || inputClass == android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        if (!isEligible) return false
+
+        val candidates = listOfNotNull(
+            node.hint?.toString(),
+            node.idEntry,
+            htmlAttribute(node, "name"),
+            htmlAttribute(node, "id"),
+            htmlAttribute(node, "label"),
+            htmlAttribute(node, "placeholder"),
+            htmlAttribute(node, "aria-label"),
+        ).joinToString(" ").lowercase()
+        if (OTP_KEYWORDS.any { candidates.contains(it) }) return true
+        // „otp"/„totp" nur als eigenes Wort bzw. Wortanfang (`otp`, `otpCode`, `totp_input`).
+        return candidates.split(Regex("[^a-z0-9]+")).any { token ->
+            token.startsWith("otp") || token.startsWith("totp") || token.endsWith("otp")
+        }
     }
 
     /**
@@ -182,6 +253,19 @@ object AutofillStructureParser {
     private val CHROMIUM_USERNAME_TYPES = setOf("USERNAME", "EMAIL_ADDRESS", "SINGLE_USERNAME")
 
     private val USERNAME_HTML_TYPES = setOf("text", "email", "tel")
+
+    private val OTP_HINT_PREFIXES = listOf("smsotpcode", "2faappotpcode", "one-time-code")
+
+    private val OTP_HTML_TYPES = setOf("text", "number", "tel")
+
+    private val OTP_KEYWORDS = listOf(
+        "one-time", "one_time", "onetime", "2fa", "mfa", "two-factor", "two_factor", "zwei-faktor",
+        "authenticator", "einmalcode", "einmal-code", "einmalpasswort", "bestätigungscode",
+        "verification code", "verification_code", "verificationcode",
+        "auth code", "authcode", "auth_code", "6-stellig",
+    )
+    // Bewusst nicht: „Sicherheitscode"/„security code" — bezeichnet in Bezahlformularen die
+    // Kartenprüfnummer (CVC), dort darf nie ein TOTP-Code landen.
 
     private val NON_FILLABLE_HTML_TYPES = setOf(
         "hidden", "submit", "button", "checkbox", "radio", "search", "image", "reset", "file",

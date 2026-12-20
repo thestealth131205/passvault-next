@@ -3,6 +3,7 @@ package de.letheapp.passvaultnext.ui.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -34,6 +35,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -52,6 +54,8 @@ import de.letheapp.passvaultnext.crypto.ItemCategory
 import de.letheapp.passvaultnext.crypto.ItemPlaintext
 import de.letheapp.passvaultnext.data.PasskeySummary
 import de.letheapp.passvaultnext.data.local.PassVaultLocalDatabase
+import de.letheapp.passvaultnext.ui.copySensitiveToClipboard
+import de.letheapp.passvaultnext.ui.rememberTotpCode
 import de.letheapp.passvaultnext.ui.ui
 import kotlinx.coroutines.launch
 import java.time.OffsetDateTime
@@ -340,6 +344,20 @@ private fun ItemRow(item: ItemPlaintext, onClick: () -> Unit, onDelete: () -> Un
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                // Aktueller Zwei-Faktor-Code (Abschnitt 19) — Tippen kopiert ihn.
+                val totpCode = if (item.resolvedCategory.isAutofillCandidate) rememberTotpCode(item.totpSecret) else null
+                if (totpCode != null) {
+                    val context = LocalContext.current
+                    TextButton(
+                        onClick = { copySensitiveToClipboard(context, "TOTP-Code", totpCode.code) },
+                        contentPadding = PaddingValues(0.dp),
+                    ) {
+                        Text(
+                            text = "2FA ${totpCode.grouped} · ${totpCode.secondsRemaining} s",
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
                 }
             }
             Row {

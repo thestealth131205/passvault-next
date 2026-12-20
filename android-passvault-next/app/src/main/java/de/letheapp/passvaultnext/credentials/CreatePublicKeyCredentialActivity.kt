@@ -41,7 +41,7 @@ class CreatePublicKeyCredentialActivity : FragmentActivity() {
         val callingAppInfo = request?.callingAppInfo
 
         if (callingRequest !is CreatePublicKeyCredentialRequest || callingAppInfo == null) {
-            cancel()
+            fail("Die Passkey-Anfrage von Android ist unvollständig angekommen — abgebrochen.")
             return
         }
 
@@ -199,7 +199,11 @@ class CreatePublicKeyCredentialActivity : FragmentActivity() {
                 context,
                 0,
                 intent,
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                // MUTABLE ist Pflicht: Der Credential Manager hängt die eigentliche Anfrage
+                // (ProviderCreate-/ProviderGetCredentialRequest) beim Start per fillIn an dieses
+                // Intent an. Bei FLAG_IMMUTABLE fehlt sie, PendingIntentHandler liefert null und
+                // die Activity bricht ab — Android zeigt dann wieder seinen Auswahldialog.
+                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
         }
     }

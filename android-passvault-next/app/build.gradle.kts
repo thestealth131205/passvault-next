@@ -14,8 +14,8 @@ android {
         applicationId = "de.letheapp.passvaultnext"
         minSdk = 26
         targetSdk = 35
-        versionCode = 23
-        versionName = "0.6.4"
+        versionCode = 24
+        versionName = "0.7.0"
     }
 
     signingConfigs {
@@ -89,6 +89,9 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.work.runtime.ktx)
+
+    // QR-Code-Erkennung aus Bildern/Screenshots für TOTP-Schlüssel (reines Java, keine Kamera-/Netzwerkrechte)
+    implementation(libs.zxing.core)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

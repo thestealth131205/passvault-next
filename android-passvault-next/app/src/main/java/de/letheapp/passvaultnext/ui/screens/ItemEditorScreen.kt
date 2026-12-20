@@ -52,8 +52,14 @@ import de.letheapp.passvaultnext.crypto.ItemCategory
 import de.letheapp.passvaultnext.crypto.ItemCustomField
 import de.letheapp.passvaultnext.crypto.ItemPlaintext
 import de.letheapp.passvaultnext.crypto.PasswordGenerator
+import de.letheapp.passvaultnext.crypto.SecureBytes
+import de.letheapp.passvaultnext.crypto.Totp
+import de.letheapp.passvaultnext.crypto.TotpFormatException
 import de.letheapp.passvaultnext.data.DecryptedAttachment
 import de.letheapp.passvaultnext.data.ItemTimestamps
+import de.letheapp.passvaultnext.ui.TotpCodeCard
+import de.letheapp.passvaultnext.ui.decodeQrCodeFromImage
+import de.letheapp.passvaultnext.ui.rememberTotpCode
 import de.letheapp.passvaultnext.ui.ui
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -71,6 +77,10 @@ import java.util.Locale
  * Die angezeigten Felder richten sich nach der Kategorie (Abschnitt 7.1, siehe [ui]): Pins und
  * Notizen haben kein URL-Feld, dafür ein großes Textfeld und Vorlagen für Zusatzfelder wie
  * Telefonnummer, Bankname oder Kontonummer. Ausgeblendete Felder behalten ihren Wert.
+ *
+ * Logins (Apps/Webseiten) haben einen TOTP-Bereich (Abschnitt 19): Schlüssel eintippen/einfügen
+ * oder QR-Code aus einem Bild lesen, darunter der laufend erzeugte Code zum Kopieren. Gespeichert
+ * wird der Schlüssel verschlüsselt im Feld `totpSecret` des Eintrags, nie der Code selbst.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -115,6 +125,8 @@ fun ItemEditorScreen(
     var pendingDownload by remember { mutableStateOf<DecryptedAttachment?>(null) }
     var saveError by remember { mutableStateOf("") }
     var showRevealDialog by remember { mutableStateOf(false) }
+    var isReadingQr by remember { mutableStateOf(false) }
+    var totpInfo by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val ui = category.ui
@@ -160,6 +172,42 @@ fun ItemEditorScreen(
                 attachmentError = e.message ?: "Hochladen fehlgeschlagen."
             } finally {
                 isUploading = false
+            }
+        }
+    }
+
+    val pickQrImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri == null) {
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            isReadingQr = true
+            totpInfo = ""
+            try {
+                val text = decodeQrCodeFromImage(context, uri)
+                when {
+                    text == null -> totpInfo = "Im Bild wurde kein QR-Code gefunden. Tipp: QR-Code möglichst groß und vollständig im Screenshot."
+                    !Totp.isUri(text) -> totpInfo = "Der QR-Code enthält keinen TOTP-Schlüssel (otpauth://totp/…)."
+                    else -> {
+                        val parameters = Totp.parse(text)
+                        SecureBytes.wipe(parameters.secret)
+                        totpSecret = text.trim()
+                        // Leere Felder aus dem Link vorbelegen, vorhandene Eingaben bleiben unberührt.
+                        if (title.isBlank()) parameters.issuer?.let { title = it }
+                        if (username.isBlank()) parameters.accountName?.let { username = it }
+                        totpInfo = "QR-Code übernommen" +
+                            (parameters.issuer?.let { " ($it)" } ?: "") +
+                            " — zum Übernehmen in den Tresor „Speichern“ tippen."
+                    }
+                }
+            } catch (e: TotpFormatException) {
+                totpInfo = e.message ?: "Der QR-Code enthält keinen gültigen TOTP-Schlüssel."
+            } catch (e: Exception) {
+                totpInfo = "Bild konnte nicht gelesen werden: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                isReadingQr = false
             }
         }
     }
@@ -259,12 +307,17 @@ fun ItemEditorScreen(
                 )
             }
             if (ui.showTotp) {
-                OutlinedTextField(
-                    value = totpSecret,
-                    onValueChange = { totpSecret = it },
-                    label = { Text("TOTP-Secret (optional)") },
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    singleLine = true,
+                TotpSection(
+                    totpSecret = totpSecret,
+                    onTotpSecretChange = {
+                        totpSecret = it
+                        totpInfo = ""
+                    },
+                    revealUnlocked = revealUnlocked,
+                    onRequestReveal = { showRevealDialog = true },
+                    isReadingQr = isReadingQr,
+                    onPickQrImage = { pickQrImageLauncher.launch("image/*") },
+                    info = totpInfo,
                 )
             }
             OutlinedTextField(
@@ -315,6 +368,17 @@ fun ItemEditorScreen(
                     saveError = ""
                     scope.launch {
                         try {
+                            // Ein TOTP-Schlüssel wird nur gültig und in Speicherform übernommen
+                            // (Abschnitt 19) — ein Tippfehler darf nicht unbemerkt gespeichert werden.
+                            val storedTotpSecret = if (ui.showTotp) {
+                                try {
+                                    Totp.normalize(totpSecret)
+                                } catch (e: TotpFormatException) {
+                                    throw IllegalArgumentException("TOTP-Schlüssel ungültig: ${e.message}")
+                                }
+                            } else {
+                                totpSecret
+                            }
                             onSave(
                                 ItemPlaintext(
                                     category = category.wireValue,
@@ -323,7 +387,7 @@ fun ItemEditorScreen(
                                     password = password,
                                     url = url,
                                     notes = notes,
-                                    totpSecret = totpSecret,
+                                    totpSecret = storedTotpSecret,
                                     customFields = customFields.toList(),
                                     // Anlegezeitpunkt mitschreiben; `updatedAt` setzt VaultRepository (Abschnitt 18.1).
                                     createdAt = existingItem?.createdAt ?: 0L,
@@ -412,6 +476,92 @@ fun ItemEditorScreen(
             onRequestBiometricReveal = onRequestBiometricReveal,
             onDismiss = { showRevealDialog = false },
         )
+    }
+}
+
+/**
+ * TOTP-Bereich des Editors (Abschnitt 19): Eingabefeld für Schlüssel oder `otpauth://`-Link,
+ * „QR-Code aus Bild lesen" und — sobald der Schlüssel gültig ist — der aktuelle Code mit
+ * Restlaufzeit. Der Schlüssel ist ein Geheimnis wie ein Passwort und wird bis zur Freigabe
+ * (Augen-Symbol) verdeckt angezeigt; der Code selbst ist immer sichtbar.
+ */
+@Composable
+private fun TotpSection(
+    totpSecret: String,
+    onTotpSecretChange: (String) -> Unit,
+    revealUnlocked: Boolean,
+    onRequestReveal: () -> Unit,
+    isReadingQr: Boolean,
+    onPickQrImage: () -> Unit,
+    info: String,
+) {
+    val code = rememberTotpCode(totpSecret)
+    val validationError = remember(totpSecret) {
+        if (totpSecret.isBlank()) {
+            null
+        } else {
+            try {
+                val parameters = Totp.parse(totpSecret)
+                SecureBytes.wipe(parameters.secret)
+                null
+            } catch (e: TotpFormatException) {
+                e.message
+            }
+        }
+    }
+    val caption = remember(totpSecret, validationError) {
+        if (validationError != null || totpSecret.isBlank()) {
+            null
+        } else {
+            val parameters = Totp.parse(totpSecret)
+            SecureBytes.wipe(parameters.secret)
+            listOfNotNull(parameters.issuer, parameters.accountName).joinToString(" · ").ifBlank { null }
+        }
+    }
+
+    Text(
+        text = "Zwei-Faktor-Code (TOTP)",
+        style = MaterialTheme.typography.titleSmall,
+        modifier = Modifier.padding(top = 16.dp),
+    )
+    OutlinedTextField(
+        value = totpSecret,
+        onValueChange = onTotpSecretChange,
+        label = { Text("TOTP-Schlüssel (optional)") },
+        placeholder = { Text("z. B. JBSW Y3DP EHPK 3PXP") },
+        supportingText = {
+            Text(validationError ?: "Schlüssel von der Webseite („manuell eingeben“) oder otpauth://-Link")
+        },
+        isError = validationError != null,
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        singleLine = true,
+        visualTransformation = if (revealUnlocked || totpSecret.isEmpty()) VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        trailingIcon = {
+            if (!revealUnlocked && totpSecret.isNotEmpty()) {
+                IconButton(onClick = onRequestReveal) {
+                    Text("👁")
+                }
+            }
+        },
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(onClick = onPickQrImage, enabled = !isReadingQr) {
+            Text(if (isReadingQr) "Lese QR-Code …" else "QR-Code aus Bild lesen")
+        }
+        if (isReadingQr) {
+            CircularProgressIndicator(modifier = Modifier.padding(start = 12.dp))
+        }
+    }
+    if (info.isNotBlank()) {
+        Text(
+            text = info,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+    if (code != null) {
+        TotpCodeCard(code = code, caption = caption, modifier = Modifier.padding(top = 8.dp))
     }
 }
 

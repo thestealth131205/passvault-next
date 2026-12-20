@@ -22,6 +22,7 @@ import de.letheapp.passvaultnext.PassVaultApplication
 import de.letheapp.passvaultnext.R
 import de.letheapp.passvaultnext.crypto.ItemCategory
 import de.letheapp.passvaultnext.crypto.ItemPlaintext
+import de.letheapp.passvaultnext.crypto.Totp
 import de.letheapp.passvaultnext.data.SessionStatus
 import de.letheapp.passvaultnext.data.SettingsStore
 import de.letheapp.passvaultnext.matching.AppMatchPolicy
@@ -42,6 +43,10 @@ import de.letheapp.passvaultnext.ui.MainActivity
  * Tresore bereits beim Prozessstart wiederhergestellt — der „Entsperren"-Fall tritt dann nur noch
  * nach explizitem Sperren in der App auf. Abgeglichen wird gegen die Einträge ALLER Tresore.
  * Speichern neuer Zugangsdaten läuft über [AutofillSaveActivity] mit Biometrie-Bestätigung.
+ *
+ * Felder für Zwei-Faktor-Codes (Abschnitt 19) werden mit dem aktuellen TOTP-Code des passenden
+ * Eintrags gefüllt — berechnet lokal zum Zeitpunkt der Anfrage aus dem verschlüsselt gespeicherten
+ * Schlüssel. Einträge ohne TOTP-Schlüssel bieten für ein reines Code-Feld nichts an.
  */
 class PassVaultAutofillService : AutofillService() {
 
@@ -53,7 +58,7 @@ class PassVaultAutofillService : AutofillService() {
         }
 
         val fields = AutofillStructureParser.parse(structure)
-        if (fields.usernameFieldId == null && fields.passwordFieldId == null) {
+        if (fields.usernameFieldId == null && fields.passwordFieldId == null && fields.otpFieldId == null) {
             callback.onSuccess(null)
             return
         }
@@ -101,20 +106,34 @@ class PassVaultAutofillService : AutofillService() {
         val responseBuilder = FillResponse.Builder()
         saveInfo?.let { responseBuilder.setSaveInfo(it) }
         var datasetCount = 0
+        // Nur ein Code-Feld (zweiter Anmeldeschritt bzw. 2FA-Einrichtung): Vorschläge zeigen den Code.
+        val otpOnly = fields.otpFieldId != null && fields.usernameFieldId == null && fields.passwordFieldId == null
+        val now = System.currentTimeMillis()
         for (item in matchingItems) {
             val datasetBuilder = Dataset.Builder()
             var hasValue = false
+            val totpCode = fields.otpFieldId?.let { Totp.currentCodeOrNull(item.totpSecret, now) }
+            if (otpOnly && totpCode == null) continue
+            val primary = if (otpOnly && totpCode != null) {
+                "2FA-Code ${totpCode.grouped}"
+            } else {
+                item.username.ifBlank { item.title }
+            }
             val itemPendingIntent = openAppPendingIntent(item.hashCode())
             val inlinePresentation = inlineSpec?.let {
-                buildInlinePresentation(it, item.username.ifBlank { item.title }, itemPendingIntent)
+                buildInlinePresentation(it, primary, itemPendingIntent)
             }
             inlinePresentation?.let { datasetBuilder.setInlinePresentation(it) }
 
-            // Ein Dataset füllt beim Antippen ALLE erkannten Felder gleichzeitig (Benutzername
-            // und Passwort), egal in welches Feld getippt wurde — dieselbe Darstellung für beide.
+            // Ein Dataset füllt beim Antippen ALLE erkannten Felder gleichzeitig (Benutzername,
+            // Passwort und ggf. Code), egal in welches Feld getippt wurde — dieselbe Darstellung.
             val presentation = datasetPresentation(
-                primary = item.username.ifBlank { item.title },
-                secondary = if (item.username.isBlank()) "PassVault Next" else item.title.ifBlank { fields.domainOrPackage },
+                primary = primary,
+                secondary = when {
+                    otpOnly -> item.username.ifBlank { item.title.ifBlank { fields.domainOrPackage } }
+                    item.username.isBlank() -> "PassVault Next"
+                    else -> item.title.ifBlank { fields.domainOrPackage }
+                },
             )
             // Leerer Benutzername würde ein bereits getipptes Feld überschreiben — dann nur das
             // Passwort füllen.
@@ -124,6 +143,10 @@ class PassVaultAutofillService : AutofillService() {
             }
             fields.passwordFieldId?.let { id ->
                 datasetBuilder.setValue(id, AutofillValue.forText(item.password), presentation)
+                hasValue = true
+            }
+            if (fields.otpFieldId != null && totpCode != null) {
+                datasetBuilder.setValue(fields.otpFieldId, AutofillValue.forText(totpCode.code), presentation)
                 hasValue = true
             }
 
@@ -206,7 +229,7 @@ class PassVaultAutofillService : AutofillService() {
     }
 
     private fun buildUnlockRequiredResponse(fields: AutofillFormFields, inlineSpec: InlinePresentationSpec?): FillResponse? {
-        val authFieldIds = listOfNotNull(fields.usernameFieldId, fields.passwordFieldId).toTypedArray()
+        val authFieldIds = listOfNotNull(fields.usernameFieldId, fields.passwordFieldId, fields.otpFieldId).toTypedArray()
         if (authFieldIds.isEmpty()) return null
 
         val pendingIntent = openAppPendingIntent(0)

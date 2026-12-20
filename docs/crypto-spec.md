@@ -228,6 +228,9 @@ Klartext-Struktur eines Tresor-Eintrags (vor Verschlüsselung, UTF-8-JSON):
 `createdAt`/`updatedAt` (Unix-Zeit in Millisekunden, optional) sind Anlege- und letzter
 Änderungszeitpunkt des Eintrags, Einzelheiten in Abschnitt 18.1.
 
+`totpSecret` ist der Schlüssel für Zwei-Faktor-Codes (Base32 oder `otpauth://totp/…`-Link,
+leer = kein TOTP), Einzelheiten in Abschnitt 19.
+
 Dieses JSON wird als Ganzes mit `VK` verschlüsselt — es gibt keine feldweise Verschlüsselung in
 v1. Serverseitig unverschlüsselt bleiben ausschließlich: `item_id`, `vault_id`, `created_at`,
 `updated_at`, Envelope-Version und Blob-Länge — niemals Titel, URL/Domain, Benutzername oder
@@ -825,3 +828,52 @@ neuesten; der Bestätigungsdialog warnt, falls bei einer Gruppe alle Einträge a
 Browser-Erweiterung legt keinen zweiten Eintrag an, wenn es für die Seite/App (Abschnitt 17)
 schon einen Login mit demselben Benutzernamen gibt: Bei gleichem Passwort passiert nichts, sonst
 wird das Passwort des neuesten passenden Eintrags aktualisiert.
+
+## 19. Zwei-Faktor-Codes (TOTP)
+
+### 19.1 Speicherung
+
+Der TOTP-Schlüssel eines Logins steht im Feld `totpSecret` des verschlüsselten Eintrags-Klartexts
+(Abschnitt 7) — wie das Passwort nur mit `VK` verschlüsselt, der Server sieht ihn nie. Gespeichert
+wird ausschließlich der Schlüssel, nie ein erzeugter Code (der ist nach 30 Sekunden wertlos).
+Zulässige Inhalte:
+
+- **leer** — kein TOTP für diesen Eintrag;
+- **Base32-Schlüssel** nach RFC 4648 (Alphabet `A–Z2–7`), wie Webseiten ihn unter „Schlüssel
+  manuell eingeben" anzeigen. Clients speichern ihn normalisiert: Großbuchstaben, ohne
+  Leerzeichen, Bindestriche und `=`-Auffüllung. Es gelten die Standardwerte SHA1, 6 Stellen, 30 s;
+- **Key-URI** `otpauth://totp/<Anbieter>:<Konto>?secret=…&issuer=…&algorithm=…&digits=…&period=…`
+  (Inhalt des QR-Codes), unverändert bis auf entfernte Leerzeichen am Rand, damit abweichende
+  Parameter erhalten bleiben. Unterstützt: `algorithm` SHA1/SHA256/SHA512, `digits` 6–8, `period`
+  5–300 Sekunden. `otpauth://hotp/…` (zählerbasiert) wird abgelehnt.
+
+Clients lesen beide Formen tolerant (Groß-/Kleinschreibung, Leerzeichen) und schreiben das Feld
+beim Aktualisieren unverändert mit (wie `category`, Abschnitt 7.1). Ungültige Eingaben werden
+beim Speichern mit einer Meldung abgelehnt, nicht stillschweigend verworfen.
+
+### 19.2 Erzeugung
+
+RFC 6238: `T = floor(Unix-Zeit in s / period)`, `HMAC(<algorithm>, Schlüssel, T als 8 Byte
+Big-Endian)`, dynamische Kürzung nach RFC 4226 Abschnitt 5.3, `Code = Wert mod 10^digits`, mit
+führenden Nullen. Rein lokal, ohne Server-Kontakt; das dekodierte Schlüsselmaterial wird nach
+jeder Berechnung überschrieben (Abschnitt 11).
+
+### 19.3 Android
+
+- **Editor** (Apps/Webseiten): Feld für Schlüssel oder Link (verdeckt wie das Passwort, Freigabe
+  über das Augen-Symbol), „QR-Code aus Bild lesen" (z. B. Screenshot der Einrichtungsseite;
+  lokal per ZXing, das Bild verlässt das Gerät nicht und es wird keine Kamera-Berechtigung
+  benötigt) und der laufende Code mit Restlaufzeit und „Kopieren". Aus dem Link werden leere
+  Felder Titel (`issuer`) und Benutzername (Konto) vorbelegt.
+- **Liste:** Einträge mit Schlüssel zeigen den aktuellen Code; Tippen kopiert ihn.
+- **Zwischenablage:** Codes werden mit `android.content.extra.IS_SENSITIVE` kopiert.
+- **Autofill:** Code-Felder werden erkannt über Android-Hints (`smsOTPCode*`, `2faAppOTPCode*`),
+  `autocomplete="one-time-code"`, Chromiums Feldtyp `ONE_TIME_CODE` sowie Schlüsselwörter in
+  Name/ID/Label/Platzhalter („otp", „totp", „2FA", „Authenticator", „Bestätigungscode" …;
+  bewusst nicht „Sicherheitscode", das bezeichnet in Bezahlformularen die Kartenprüfnummer). Ein
+  Vorschlag füllt den zum Anfragezeitpunkt gültigen Code ein — zusammen mit Benutzername und
+  Passwort, wenn diese Felder auf derselben Seite sind. Abgleich wie bei Passwörtern
+  (Abschnitt 17); bei einem reinen Code-Feld werden nur Einträge mit Schlüssel angeboten.
+
+Nextcloud-Frontend und Browser-Erweiterung speichern und erhalten das Feld bereits, erzeugen
+aber noch keine Codes.
