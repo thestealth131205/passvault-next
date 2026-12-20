@@ -15,6 +15,10 @@
  *    Domain (`dhl.de`) — die Domain der Seite hat der Browser verifiziert.
  * 5. Ohne URL wird der Titel verwendet, sofern er wie eine Domain aussieht (Brave/Chrome-Exporte
  *    schreiben den Host in die Spalte `name`).
+ *
+ * Passen mehrere Einträge, sortiert `closenessRank` sie nach Nähe zur Seite (Abschnitt 17.4):
+ * exakter Host zuerst, dann die meisten gemeinsamen Domain-Labels, dann der längste gemeinsame
+ * Pfad. Bei gleicher Nähe entscheidet der Aufrufer nach `updatedAt` (neu → alt, Abschnitt 18.1).
  */
 
 import { ANDROID_APP_URL_PREFIX, GOOGLE_ANDROID_URL_PREFIX, androidPackageFromUrl } from '@/crypto/constants'
@@ -128,4 +132,90 @@ export function itemMatchesHost(item: { url: string; title: string }, pageHost: 
     const titleHost = extractHostname(title)
     if (titleHost === null || (!isIpOrLocal(titleHost) && baseDomain(titleHost) === null)) return false
     return hostsMatch(titleHost, pageHost)
+}
+
+const RANK_EXACT = 1000
+const RANK_SAME_SITE = 500
+const RANK_APP_FOR_WEB = 100
+const MAX_SHARED_LABELS = 30
+const MAX_EXTRA_LABELS = 9
+const PATH_FACTOR = 100
+const MAX_PATH_SEGMENTS = 99
+
+/**
+ * [base] + 10 × gemeinsame Labels von rechts − Labels, die nur der Eintrag hat (höchstens 9).
+ * `sso.arbeitsagentur.de` als Seite: `sso.arbeitsagentur.de` (exakt) > `arbeitsagentur.de` >
+ * `www2.arbeitsagentur.de` (Geschwister-Subdomain) > `a.b.arbeitsagentur.de`.
+ */
+function labelScore(base: number, itemHost: string, targetHost: string): number {
+    const itemLabels = itemHost.split('.').filter((label) => label.length > 0).reverse()
+    const targetLabels = targetHost.split('.').filter((label) => label.length > 0).reverse()
+    let shared = 0
+    while (shared < itemLabels.length && shared < targetLabels.length && itemLabels[shared] === targetLabels[shared]) shared++
+    const extra = Math.min(itemLabels.length - shared, MAX_EXTRA_LABELS)
+    return base + Math.min(shared, MAX_SHARED_LABELS) * 10 - extra
+}
+
+/** `de.dhl.paket` → `paket.dhl.de`, damit Pakete wie Hosts labelweise verglichen werden können. */
+function packageAsHost(packageName: string): string {
+    return packageName.toLowerCase().split('.').filter((label) => label.length > 0).reverse().join('.')
+}
+
+function pathSegments(path: string): string[] {
+    return path.toLowerCase().split('/').filter((segment) => segment.length > 0)
+}
+
+/** Anzahl gemeinsamer Pfad-Segmente von vorn (`/de/login` vs. `/de/login/step2` → 2). */
+function sharedPathSegments(itemUrl: string, pagePath: string): number {
+    let itemPath: string
+    try {
+        const trimmed = itemUrl.trim()
+        const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed) ? trimmed : `https://${trimmed}`
+        itemPath = new URL(withScheme).pathname
+    } catch {
+        return 0
+    }
+    const a = pathSegments(itemPath)
+    const b = pathSegments(pagePath)
+    let shared = 0
+    while (shared < a.length && shared < b.length && a[shared] === b[shared]) shared++
+    return Math.min(shared, MAX_PATH_SEGMENTS)
+}
+
+/**
+ * Nähe eines Eintrags zur Seite (docs/crypto-spec.md Abschnitt 17.4) — größer = näher, `-1` =
+ * passt nicht. Der Host-Anteil ist identisch zu `DomainMatcher.closenessRank` in der Android-App;
+ * zusätzlich zählen gemeinsame Pfad-Segmente, die Android-Autofill nicht kennt.
+ */
+export function closenessRank(item: { url: string; title: string }, pageHost: string, pagePath = ''): number {
+    if (!itemMatchesHost(item, pageHost)) return -1
+    const page = normalizeHost(pageHost)
+    const rawUrl = item.url.trim().toLowerCase()
+    if (rawUrl.startsWith(ANDROID_APP_URL_PREFIX) || rawUrl.startsWith(GOOGLE_ANDROID_URL_PREFIX)) {
+        const packageName = androidPackageFromUrl(rawUrl)
+        if (packageName === null) return -1
+        return labelScore(RANK_APP_FOR_WEB, packageAsHost(packageName), page) * PATH_FACTOR
+    }
+    const itemHost = rawUrl.length > 0 ? extractHostname(rawUrl) : extractHostname(item.title.trim().toLowerCase())
+    if (itemHost === null) return -1
+    const hostScore = itemHost === page ? RANK_EXACT : labelScore(RANK_SAME_SITE, itemHost, page)
+    const pathScore = rawUrl.length > 0 && pagePath.length > 0 ? sharedPathSegments(rawUrl, pagePath) : 0
+    return hostScore * PATH_FACTOR + pathScore
+}
+
+/**
+ * Sortiert passende Einträge nach Nähe zur Seite (Abschnitt 17.4) und verwirft nicht passende.
+ * Die Eingabe muss neu → alt sortiert sein; `Array.prototype.sort` ist stabil, gleich nahe
+ * Einträge bleiben also neu → alt (Abschnitt 18.1).
+ */
+export function sortByCloseness<T extends { item: { url: string; title: string } }>(
+    entries: T[],
+    pageHost: string,
+    pagePath = '',
+): T[] {
+    return entries
+        .map((entry) => ({ entry, rank: closenessRank(entry.item, pageHost, pagePath) }))
+        .filter(({ rank }) => rank >= 0)
+        .sort((a, b) => b.rank - a.rank)
+        .map(({ entry }) => entry)
 }

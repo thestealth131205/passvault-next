@@ -14,6 +14,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import de.letheapp.passvaultnext.PassVaultApplication
 import de.letheapp.passvaultnext.data.BiometricUnlockManager
+import de.letheapp.passvaultnext.data.PasskeyRegistrationResult
 import de.letheapp.passvaultnext.crypto.SecureBytes
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -125,9 +126,8 @@ class CreatePublicKeyCredentialActivity : FragmentActivity() {
                     )
 
                     val responseJson = buildRegistrationResponseJson(
-                        credentialId = registration.credentialId,
+                        registration = registration,
                         clientDataJson = clientDataJson,
-                        attestationObject = registration.attestationObject,
                     )
 
                     val resultIntent = Intent()
@@ -152,11 +152,21 @@ class CreatePublicKeyCredentialActivity : FragmentActivity() {
             "Die App ${caller.packageName} ist nicht mit $rpId verknüpft (Digital Asset Links fehlen oder sind nicht erreichbar) — abgebrochen."
     }
 
-    private fun buildRegistrationResponseJson(credentialId: ByteArray, clientDataJson: ByteArray, attestationObject: ByteArray): String {
-        val encodedId = base64Url(credentialId)
+    /**
+     * `RegistrationResponseJSON` (WebAuthn L3 §5.1). Chromium (Chrome, Brave, Edge) liest die
+     * Antwort mit `MakeCredentialResponseFromValue` und verlangt neben `attestationObject` auch
+     * `authenticatorData`, `publicKeyAlgorithm` und — bei ES256 — `publicKey` (SPKI/DER); alle drei
+     * werden gegen die Werte aus dem `attestationObject` abgeglichen. Fehlt eines, verwirft
+     * Chromium die Antwort mit „NotReadableError" (docs/crypto-spec.md Abschnitt 12.5.1).
+     */
+    private fun buildRegistrationResponseJson(registration: PasskeyRegistrationResult, clientDataJson: ByteArray): String {
+        val encodedId = base64Url(registration.credentialId)
         val response = JSONObject().apply {
             put("clientDataJSON", base64Url(clientDataJson))
-            put("attestationObject", base64Url(attestationObject))
+            put("attestationObject", base64Url(registration.attestationObject))
+            put("authenticatorData", base64Url(registration.authenticatorData))
+            put("publicKey", base64Url(registration.publicKeySpki))
+            put("publicKeyAlgorithm", registration.publicKeyAlgorithm)
             put("transports", JSONArray(listOf("internal")))
         }
         return JSONObject().apply {

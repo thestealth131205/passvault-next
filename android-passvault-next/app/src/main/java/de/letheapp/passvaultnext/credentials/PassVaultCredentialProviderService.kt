@@ -71,14 +71,16 @@ class PassVaultCredentialProviderService : CredentialProviderService() {
             when (option) {
                 is BeginGetPasswordOption -> {
                     if (!vaultUnlocked || vaultRepository == null || passwordTarget == null) continue
-                    // Neueste zuerst (Abschnitt 18.1).
+                    // Nur Logins (Abschnitt 7.1) — keine Pins/Notizen/Passkey-Notizen. Sortiert nach
+                    // Nähe zum Aufrufer (Abschnitt 17.4), bei gleicher Nähe neu → alt (Abschnitt 18.1;
+                    // die Ausgangsliste ist neu → alt, `sortedByDescending` ist stabil).
                     val candidates = vaultRepository.state.value.allItemsNewestFirst
+                        .filter { (_, item) -> item.resolvedCategory.isAutofillCandidate && item.password.isNotEmpty() }
+                        .map { entry -> entry to DomainMatcher.closenessRank(entry.second, passwordTarget) }
+                        .filter { (_, rank) -> rank >= 0 }
+                        .sortedByDescending { (_, rank) -> rank }
+                        .map { (entry, _) -> entry }
                     for ((itemId, item) in candidates) {
-                        // Nur Logins anbieten (Abschnitt 7.1) — keine Pins/Notizen/Passkey-Notizen.
-                        if (!item.resolvedCategory.isAutofillCandidate || item.password.isEmpty()) {
-                            continue
-                        }
-                        if (!DomainMatcher.matches(item, passwordTarget)) continue
                         val pendingIntent = GetPasswordCredentialActivity.buildPendingIntent(this, itemId)
                         val entry = PasswordCredentialEntry.Builder(
                             this,

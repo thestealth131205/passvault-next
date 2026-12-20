@@ -85,10 +85,15 @@ class PassVaultAutofillService : AutofillService() {
         } else {
             AppMatchPolicy.targetFor(this, fields.domainOrPackage)
         }
-        // Vorschläge von neu nach alt (Abschnitt 18.1: Sortierung nach Änderungszeitpunkt).
+        // Vorschläge nach Nähe zur Seite bzw. App (Abschnitt 17.4), bei gleicher Nähe neu → alt
+        // (Abschnitt 18.1) — die Ausgangsliste ist bereits neu → alt, `sortedByDescending` ist stabil.
         val matchingItems = vaultRepository.state.value.allItemsNewestFirst
             .map { it.second }
-            .filter { item -> item.resolvedCategory.isAutofillCandidate && DomainMatcher.matches(item, target) }
+            .filter { item -> item.resolvedCategory.isAutofillCandidate }
+            .map { item -> item to DomainMatcher.closenessRank(item, target) }
+            .filter { (_, rank) -> rank >= 0 }
+            .sortedByDescending { (_, rank) -> rank }
+            .map { (item, _) -> item }
 
         val saveInfo = buildSaveInfo(fields)
 

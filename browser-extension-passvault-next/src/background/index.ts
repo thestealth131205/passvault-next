@@ -2,7 +2,7 @@ import { Session } from './session'
 import { ApiException } from '@/api/errors'
 import { generatePassword, DEFAULT_PASSWORD_OPTIONS } from '@/crypto/passwordGenerator'
 import { emptyItemPlaintext, isAutofillCandidate, type ItemPlaintext } from '@/crypto/constants'
-import { extractRegistrableDomain, itemMatchesHost } from '@/shared/domain'
+import { extractRegistrableDomain, sortByCloseness } from '@/shared/domain'
 import { loadSettings, onSettingsChanged, type ExtensionSettings } from '@/shared/settings'
 import { base64UrlToBytes } from '@/crypto/encoding'
 import { isValidRpIdForOrigin } from '@/shared/webauthnOrigin'
@@ -164,13 +164,11 @@ async function handleRequest(request: BackgroundRequest, tabId: number | null, o
             return session.listActiveVaultItems() satisfies VaultItemSummary[]
 
         case 'FIND_ITEMS_FOR_DOMAIN': {
-            const all = session.listAllDecryptedItems()
-            return all.filter((entry) => {
-                // Pins, Notizen und Passkey-Notizen nie per Autofill anbieten (Abschnitt 7.1).
-                // Abgleich über die Basis-Domain, nicht über die exakte URL (Abschnitt 17).
-                if (!isAutofillCandidate(entry.item)) return false
-                return itemMatchesHost(entry.item, request.hostname)
-            }) satisfies VaultItemSummary[]
+            // Pins, Notizen und Passkey-Notizen nie per Autofill anbieten (Abschnitt 7.1).
+            // Abgleich über die Basis-Domain, nicht über die exakte URL (Abschnitt 17); sortiert
+            // nach Nähe zur Seite (17.4), bei gleicher Nähe neu → alt (18.1).
+            const candidates = session.listAllDecryptedItems().filter((entry) => isAutofillCandidate(entry.item))
+            return sortByCloseness(candidates, request.hostname, request.pathname ?? '') satisfies VaultItemSummary[]
         }
 
         case 'CHECK_LOCKED_MATCH_FOR_DOMAIN': {
@@ -218,15 +216,15 @@ async function handleRequest(request: BackgroundRequest, tabId: number | null, o
             // (siehe src/content/promptUi.ts). Legt einen neuen Eintrag an oder aktualisiert einen
             // bestehenden Login derselben Domain mit demselben Benutzernamen (ohne Groß-/
             // Kleinschreibung, Abschnitt 18.3) — so entstehen keine Dubletten. Bei mehreren
-            // Treffern gewinnt der neueste (Liste ist neu → alt sortiert).
+            // Treffern gewinnt der nächstgelegene (Abschnitt 17.4), bei gleicher Nähe der neueste.
             const submittedUsername = request.username.trim().toLowerCase()
-            const existing = session
+            const sameUser = session
                 .listAllDecryptedItems()
-                .find((entry) => (
+                .filter((entry) => (
                     isAutofillCandidate(entry.item)
-                    && itemMatchesHost(entry.item, request.hostname)
                     && entry.item.username.trim().toLowerCase() === submittedUsername
                 ))
+            const existing = sortByCloseness(sameUser, request.hostname)[0]
 
             const plainUrl = settings.alwaysOfferPasswords ? (extractRegistrableDomain(request.hostname) ?? '') : ''
 

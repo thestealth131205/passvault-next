@@ -42,7 +42,7 @@ export type BackgroundRequest =
     | { type: 'CREATE_VAULT' }
     | { type: 'DELETE_VAULT'; vaultId: string }
     | { type: 'LIST_ACTIVE_VAULT_ITEMS' }
-    | { type: 'FIND_ITEMS_FOR_DOMAIN'; hostname: string }
+    | { type: 'FIND_ITEMS_FOR_DOMAIN'; hostname: string; pathname?: string }
     | { type: 'CHECK_LOCKED_MATCH_FOR_DOMAIN'; hostname: string }
     | { type: 'CREATE_ITEM'; item: ItemPlaintext }
     | { type: 'UPDATE_ITEM'; itemId: string; item: ItemPlaintext }

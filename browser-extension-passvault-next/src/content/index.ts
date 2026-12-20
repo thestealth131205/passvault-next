@@ -29,6 +29,7 @@ async function loadMatchesForCurrentDomain(): Promise<{ matches: VaultItemSummar
         const matches = await sendToBackground<VaultItemSummary[]>({
             type: 'FIND_ITEMS_FOR_DOMAIN',
             hostname: window.location.hostname,
+            pathname: window.location.pathname,
         })
         if (matches.length > 0) {
             return { matches, lockedMatchExists: false }

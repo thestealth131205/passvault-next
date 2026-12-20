@@ -41,6 +41,12 @@ import java.util.UUID
 data class PasskeyRegistrationResult(
     val credentialId: ByteArray,
     val cosePublicKey: ByteArray,
+    /** Öffentlicher Schlüssel als X.509-SPKI (DER) — Pflichtfeld `response.publicKey` bei Chromium für ES256. */
+    val publicKeySpki: ByteArray,
+    /** COSE-Algorithmus des Schlüssels — Pflichtfeld `response.publicKeyAlgorithm`. */
+    val publicKeyAlgorithm: Int,
+    /** Exakt die `authenticatorData` aus [attestationObject] — Pflichtfeld `response.authenticatorData`. */
+    val authenticatorData: ByteArray,
     val attestationObject: ByteArray,
 )
 
@@ -390,6 +396,9 @@ class PasskeyRepository(context: Context, private val api: PassVaultApi) {
             return PasskeyRegistrationResult(
                 credentialId = credentialId,
                 cosePublicKey = cosePublicKey,
+                publicKeySpki = publicKey.encoded,
+                publicKeyAlgorithm = WebAuthnSigner.COSE_ALG_ES256,
+                authenticatorData = authenticatorData,
                 attestationObject = attestationObject,
             )
         } finally {

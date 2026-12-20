@@ -540,11 +540,19 @@ dekodierter Wert (z. B. 23- statt 24-Byte-Nonce) muss als Fehler enden. Die Feld
     aktualisieren). Danach gilt die WebAuthn-Regel: Host der Origin gleich `rp_id` oder
     Subdomain davon, nur `https`. Ein Browser baut `clientDataJSON` selbst und übergibt dessen
     Hash (`clientDataHash`) — signiert wird dann genau über diesen Hash. Die Antwort
-    (Registrierung wie Anmeldung) enthält trotzdem **immer** ein `clientDataJSON`: Chromium-Browser
-    (Chrome, Brave, Edge) verlangen das Feld beim Einlesen der Antwort und brechen ohne es mit
-    `NotReadableError` ab (in 0.7.3 beobachtet); an die Webseite geben sie danach ihr eigenes
-    Objekt weiter, dessen Hash sie vorgegeben haben. Vor dem Zurückgeben wird jede
-    Signatur zusätzlich gegen `public_key_spki_b64` geprüft.
+    (Registrierung wie Anmeldung) enthält trotzdem immer ein `clientDataJSON`; Chromium ersetzt
+    es durch sein eigenes Objekt. Vor dem Zurückgeben wird jede Signatur zusätzlich gegen
+    `public_key_spki_b64` geprüft.
+  - *Registrierungs-Antwort*: Chromium-Browser (Chrome, Brave, Edge) lesen die
+    `RegistrationResponseJSON` mit `MakeCredentialResponseFromValue`
+    (`components/webauthn/json/value_conversions.cc`). Pflicht sind dort neben `id`, `rawId`,
+    `type`, `response.attestationObject`, `response.transports` und `clientExtensionResults`
+    auch `response.authenticatorData` (byte-gleich mit der `authData` im `attestationObject`),
+    `response.publicKeyAlgorithm` (gleich dem `alg` im COSE-Key, hier `-7`) und bei ES256/EdDSA
+    `response.publicKey` (SPKI/DER, gleich dem aus dem COSE-Key berechneten Schlüssel). Fehlt
+    eines oder weicht ab, verwirft Chromium die Antwort mit `NotReadableError` („An unknown error
+    occurred while talking to the credential manager"). Googles androidx-Hilfsklasse
+    `AuthenticatorAttestationResponse` liefert diese drei Felder nicht und reicht daher nicht.
   - *Native App*: Origin ist `android:apk-key-hash:<base64url(sha256(zertifikat))>`. Die App
     muss in `https://<rp_id>/.well-known/assetlinks.json` mit Paketname, Zertifikats-Fingerabdruck
     und der Relation `delegate_permission/common.get_login_creds` (oder `handle_all_urls`)
@@ -774,6 +782,26 @@ Implementierungen: `android-passvault-next/.../matching/DomainMatcher.kt` und
    `com.paypal.fake`) bekäme PayPal-Zugangsdaten **angeboten**. Ausgefüllt wird erst, wenn der
    Nutzer den Vorschlag auswählt; der Vorschlag zeigt Titel und Benutzername des Eintrags.
 
+### 17.4 Reihenfolge bei mehreren Treffern
+
+Passen mehrere Einträge, stehen die **nächstgelegenen** oben, bei gleicher Nähe der **neueste**
+(`updatedAt`, Abschnitt 18.1), danach der Titel. Gilt für Android-Autofill, Credential Manager,
+Browser-Erweiterung und für die Wahl des zu aktualisierenden Eintrags beim Speichern (18.3).
+Referenz: `closenessRank` in `DomainMatcher.kt` und `domain.ts` (Host-Anteil identisch).
+
+1. **Host** (Rang × 100):
+   - exakt gleicher Host bzw. exakt gleiches Paket (ohne `www.`/Port): 1000;
+   - gleiche Basis-Domain: 500 + 10 × gemeinsame Labels von rechts − Labels, die nur der Eintrag
+     hat (max. 9). Für die Seite `sso.arbeitsagentur.de`: `arbeitsagentur.de` (520) vor
+     `web.arbeitsagentur.de` (519) vor `a.b.arbeitsagentur.de` (518);
+   - App-Eintrag für eine Webseite: 100 + derselbe Label-Vergleich mit dem umgedrehten Paketnamen
+     — App-Einträge stehen also immer hinter Webseiten-Einträgen derselben Domain.
+   - Bei App-Zielen werden Paketnamen umgedreht (`de.dhl.paket` → `paket.dhl.de`) und wie Hosts
+     verglichen.
+2. **Pfad** (nur Browser-Erweiterung, + 0–99): Anzahl gemeinsamer Pfad-Segmente von vorn zwischen
+   Eintrags-URL und Seite (`/de/login` vs. `/de/login/schritt2` → 2). Android-Autofill und der
+   Credential Manager erhalten nur Host bzw. Paket, nie den Pfad.
+
 
 ## 18. Zeitstempel, Sammel-Löschen und Dubletten
 
@@ -793,10 +821,11 @@ Implementierungen: `android-passvault-next/.../matching/DomainMatcher.kt` und
 - **Lesen:** Gültig ist nur eine endliche Zahl > 0. Fehlt der Wert oder ist er ungültig (Android
   schreibt `0` für „unbekannt"), gelten die Server-Spalten `created_at`/`updated_at` (Sekunden,
   × 1000). Ein `updatedAt` vor `createdAt` wird auf `createdAt` angehoben.
-- **Sortierung:** Eintragslisten und alle Vorschläge (Android-Autofill, Credential Manager,
-  Browser-Erweiterung) sind nach `updatedAt` absteigend sortiert — neu → alt, bei Gleichstand
-  nach Titel. Beim Speichern über „In PassVault speichern?" wird bei mehreren Treffern der
-  neueste aktualisiert.
+- **Sortierung:** Eintragslisten sind nach `updatedAt` absteigend sortiert — neu → alt, bei
+  Gleichstand nach Titel. Vorschläge (Android-Autofill, Credential Manager, Browser-Erweiterung)
+  stehen zuerst nach Nähe zur Seite bzw. App (Abschnitt 17.4), bei gleicher Nähe neu → alt.
+  Beim Speichern über „In PassVault speichern?" wird bei mehreren Treffern der nächstgelegene,
+  bei gleicher Nähe der neueste aktualisiert.
 - **Erhalt beim Schreiben:** wie bei `category` (7.1) — kein Client verwirft die Felder.
 
 ### 18.2 Sammel-Löschen

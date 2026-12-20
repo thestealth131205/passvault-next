@@ -97,17 +97,21 @@ class AutofillSaveActivity : FragmentActivity() {
     }
 
     /**
-     * Neuester bestehender Login (App/Webseite), der nach Abschnitt 17 zur Seite bzw. App passt
-     * und denselben Benutzernamen hat (ohne Leerzeichen am Rand und Groß-/Kleinschreibung) —
-     * dieselbe Regel wie in der Browser-Erweiterung und der Dubletten-Erkennung.
+     * Bestehender Login (App/Webseite), der nach Abschnitt 17 zur Seite bzw. App passt und
+     * denselben Benutzernamen hat (ohne Leerzeichen am Rand und Groß-/Kleinschreibung) — dieselbe
+     * Regel wie in der Browser-Erweiterung und der Dubletten-Erkennung. Bei mehreren Treffern
+     * gewinnt der nächstgelegene (Abschnitt 17.4), bei gleicher Nähe der neueste.
      */
     private fun findExistingLogin(state: VaultState, pending: PendingSave): Pair<String, ItemPlaintext>? {
         val username = pending.item.username.trim().lowercase()
-        return state.allItemsNewestFirst.firstOrNull { (_, candidate) ->
-            candidate.resolvedCategory.isAutofillCandidate &&
-                candidate.username.trim().lowercase() == username &&
-                DomainMatcher.matches(candidate, pending.target)
-        }
+        return state.allItemsNewestFirst
+            .filter { (_, candidate) ->
+                candidate.resolvedCategory.isAutofillCandidate && candidate.username.trim().lowercase() == username
+            }
+            .map { entry -> entry to DomainMatcher.closenessRank(entry.second, pending.target) }
+            .filter { (_, rank) -> rank >= 0 }
+            .maxByOrNull { (_, rank) -> rank }
+            ?.first
     }
 
     /** Zu speichernder Eintrag samt dem Ziel, für das er erfasst wurde (Abgleich nach Abschnitt 17). */

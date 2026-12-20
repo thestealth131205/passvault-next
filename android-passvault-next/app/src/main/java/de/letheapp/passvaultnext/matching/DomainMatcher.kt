@@ -22,6 +22,10 @@ import java.net.URI
  *    [MatchTarget.App.allowDomainHeuristic] gesetzt ist (Schutz vor nachgebauten Phishing-Apps).
  * 5. Hat ein Eintrag keine URL, wird der Titel verwendet, sofern er wie eine Domain aussieht
  *    (Brave/Chrome-Exporte schreiben den Host in die Spalte `name`).
+ *
+ * Passen mehrere Einträge, sortiert [closenessRank] sie nach Nähe zum Ziel (Abschnitt 17.4):
+ * exakter Host bzw. exaktes Paket zuerst, dann die meisten gemeinsamen Domain-Labels. Bei
+ * gleicher Nähe entscheidet der Aufrufer nach `updatedAt` (neu → alt, Abschnitt 18.1).
  */
 object DomainMatcher {
     /**
@@ -55,6 +59,39 @@ object DomainMatcher {
             is ItemReference.AppPackage -> matchesAppEntry(reference.packageName, target)
             is ItemReference.Host -> matchesWebEntry(reference.host, target)
         }
+    }
+
+    /**
+     * Nähe eines passenden Eintrags zum Ziel (docs/crypto-spec.md Abschnitt 17.4) — größer = näher,
+     * `-1` = passt nicht. Der Wert ist identisch zu `closenessRank` in der Browser-Erweiterung
+     * (`src/shared/domain.ts`) ohne Pfad-Anteil, den Android-Autofill nicht kennt.
+     */
+    fun closenessRank(item: ItemPlaintext, target: MatchTarget): Int = closenessRank(item.url, item.title, target)
+
+    fun closenessRank(itemUrl: String, itemTitle: String, target: MatchTarget): Int {
+        val reference = itemReference(itemUrl, itemTitle) ?: return -1
+        if (!matches(itemUrl, itemTitle, target)) return -1
+        val hostScore = when (target) {
+            is MatchTarget.Web -> {
+                val targetHost = normalizeHost(target.host)
+                when (reference) {
+                    is ItemReference.Host -> if (reference.host == targetHost) RANK_EXACT else labelScore(RANK_SAME_SITE, reference.host, targetHost)
+                    is ItemReference.AppPackage -> labelScore(RANK_APP_FOR_WEB, packageAsHost(reference.packageName), targetHost)
+                }
+            }
+            is MatchTarget.App -> {
+                val targetPackage = target.packageName.lowercase()
+                when (reference) {
+                    is ItemReference.AppPackage ->
+                        if (reference.packageName == targetPackage) RANK_EXACT
+                        else labelScore(RANK_SAME_SITE, packageAsHost(reference.packageName), packageAsHost(targetPackage))
+                    is ItemReference.Host ->
+                        if (reference.host == targetPackage) RANK_EXACT
+                        else labelScore(RANK_SAME_SITE, reference.host, packageAsHost(targetPackage))
+                }
+            }
+        }
+        return hostScore * PATH_FACTOR
     }
 
     /** Basis-Domain eines Hosts (`login.dhl.de` → `dhl.de`) oder `null` bei IP/localhost/ungültig. */
@@ -94,6 +131,31 @@ object DomainMatcher {
         if (isIpOrLocal(itemHost) || isIpOrLocal(targetHost)) return false
         return sameBase(baseDomain(itemHost), baseDomain(targetHost))
     }
+
+    /**
+     * [base] + 10 × gemeinsame Labels von rechts − Labels, die nur der Eintrag hat (höchstens 9).
+     * `sso.arbeitsagentur.de` als Ziel: `sso.arbeitsagentur.de` (exakt) > `arbeitsagentur.de` >
+     * `www2.arbeitsagentur.de` (Geschwister-Subdomain) > `a.b.arbeitsagentur.de`.
+     */
+    private fun labelScore(base: Int, itemHost: String, targetHost: String): Int {
+        val itemLabels = itemHost.split('.').filter { it.isNotEmpty() }.reversed()
+        val targetLabels = targetHost.split('.').filter { it.isNotEmpty() }.reversed()
+        var shared = 0
+        while (shared < itemLabels.size && shared < targetLabels.size && itemLabels[shared] == targetLabels[shared]) shared++
+        val extra = (itemLabels.size - shared).coerceAtMost(MAX_EXTRA_LABELS)
+        return base + shared.coerceAtMost(MAX_SHARED_LABELS) * 10 - extra
+    }
+
+    /** `de.dhl.paket` → `paket.dhl.de`, damit Pakete wie Hosts labelweise verglichen werden können. */
+    private fun packageAsHost(packageName: String): String =
+        packageName.lowercase().split('.').filter { it.isNotEmpty() }.reversed().joinToString(".")
+
+    private const val RANK_EXACT = 1000
+    private const val RANK_SAME_SITE = 500
+    private const val RANK_APP_FOR_WEB = 100
+    private const val MAX_SHARED_LABELS = 30
+    private const val MAX_EXTRA_LABELS = 9
+    private const val PATH_FACTOR = 100
 
     private fun sameBase(a: String?, b: String?): Boolean = a != null && b != null && a == b
 
