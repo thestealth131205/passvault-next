@@ -194,12 +194,10 @@ object WebAuthnOriginValidator {
 
     /**
      * `true`, wenn der aufrufende Browser sein eigenes `clientDataJSON` verwendet (er hat dessen
-     * Hash mitgeschickt). Dann darf die Antwort KEIN eigenes `clientDataJSON` enthalten: Chromium
-     * (Chrome, Brave, Edge) übernimmt ein mitgeliefertes `clientDataJSON` unverändert an die
-     * Webseite — die Signatur läuft aber über den Hash des Browser-Objekts, die Webseite würde sie
-     * also gegen das falsche JSON prüfen und die Anmeldung ablehnen. Googles Referenz
-     * (`androidx.credentials.webauthn.AuthenticatorAssertionResponse`/`…AttestationResponse`)
-     * lässt das Feld in genau diesem Fall ebenfalls weg (docs/crypto-spec.md Abschnitt 12.5.1).
+     * Hash mitgeschickt) — dann wird genau über diesen Hash signiert. Die Antwort enthält trotzdem
+     * IMMER ein `clientDataJSON`-Feld: Chromium (Chrome, Brave, Edge) verlangt es beim Einlesen
+     * der Antwort und bricht ohne es mit „NotReadableError" ab; an die Webseite gibt der Browser
+     * anschließend sein eigenes Objekt weiter (docs/crypto-spec.md Abschnitt 12.5.1).
      */
     fun browserSuppliesClientData(caller: PasskeyCaller, providedHash: ByteArray?): Boolean =
         caller is PasskeyCaller.Browser && providedHash != null && providedHash.size == 32

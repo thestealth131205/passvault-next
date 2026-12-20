@@ -539,12 +539,11 @@ dekodierter Wert (z. B. 23- statt 24-Byte-Nonce) muss als Fehler enden. Die Feld
     `https://www.gstatic.com/gpm-passkeys-privileged-apps/apps.json`; bei neuen Browsern
     aktualisieren). Danach gilt die WebAuthn-Regel: Host der Origin gleich `rp_id` oder
     Subdomain davon, nur `https`. Ein Browser baut `clientDataJSON` selbst und übergibt dessen
-    Hash (`clientDataHash`) — signiert wird dann genau über diesen Hash. In diesem Fall
-    enthält die Antwort (Registrierung wie Anmeldung) **kein** `clientDataJSON`: Chromium-Browser
-    (Chrome, Brave, Edge) setzen ihr eigenes nur ein, wenn der Anbieter keins mitliefert, und
-    reichen ein mitgeliefertes sonst unverändert an die Webseite weiter — die prüft die Signatur
-    dann gegen das falsche Objekt und lehnt die Anmeldung ab. Googles Referenz
-    (`androidx.credentials.webauthn`) verhält sich identisch. Vor dem Zurückgeben wird jede
+    Hash (`clientDataHash`) — signiert wird dann genau über diesen Hash. Die Antwort
+    (Registrierung wie Anmeldung) enthält trotzdem **immer** ein `clientDataJSON`: Chromium-Browser
+    (Chrome, Brave, Edge) verlangen das Feld beim Einlesen der Antwort und brechen ohne es mit
+    `NotReadableError` ab (in 0.7.3 beobachtet); an die Webseite geben sie danach ihr eigenes
+    Objekt weiter, dessen Hash sie vorgegeben haben. Vor dem Zurückgeben wird jede
     Signatur zusätzlich gegen `public_key_spki_b64` geprüft.
   - *Native App*: Origin ist `android:apk-key-hash:<base64url(sha256(zertifikat))>`. Die App
     muss in `https://<rp_id>/.well-known/assetlinks.json` mit Paketname, Zertifikats-Fingerabdruck

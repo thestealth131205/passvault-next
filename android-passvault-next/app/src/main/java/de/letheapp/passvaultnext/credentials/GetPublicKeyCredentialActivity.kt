@@ -121,7 +121,7 @@ class GetPublicKeyCredentialActivity : FragmentActivity() {
 
                     val responseJson = buildAssertionResponseJson(
                         credentialId = assertion.credentialId,
-                        clientDataJson = if (WebAuthnOriginValidator.browserSuppliesClientData(caller, browserClientDataHash)) null else clientDataJson,
+                        clientDataJson = clientDataJson,
                         authenticatorData = assertion.authenticatorData,
                         signature = assertion.signature,
                         userHandle = assertion.userHandle,
@@ -150,19 +150,20 @@ class GetPublicKeyCredentialActivity : FragmentActivity() {
     }
 
     /**
-     * `clientDataJSON` ist `null`, wenn der Browser sein eigenes verwendet
-     * ([WebAuthnOriginValidator.browserSuppliesClientData]) — dann setzt er es selbst ein.
+     * `clientDataJSON` wird immer mitgeliefert — Chromium verlangt das Feld und setzt danach sein
+     * eigenes Objekt ein, wenn es den Hash vorgegeben hat
+     * ([WebAuthnOriginValidator.browserSuppliesClientData]).
      */
     private fun buildAssertionResponseJson(
         credentialId: ByteArray,
-        clientDataJson: ByteArray?,
+        clientDataJson: ByteArray,
         authenticatorData: ByteArray,
         signature: ByteArray,
         userHandle: ByteArray,
     ): String {
         val encodedId = base64Url(credentialId)
         val response = JSONObject().apply {
-            if (clientDataJson != null) put("clientDataJSON", base64Url(clientDataJson))
+            put("clientDataJSON", base64Url(clientDataJson))
             put("authenticatorData", base64Url(authenticatorData))
             put("signature", base64Url(signature))
             put("userHandle", base64Url(userHandle))
