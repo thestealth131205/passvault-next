@@ -84,6 +84,7 @@ fun VaultListScreen(
     onRenameVault: suspend (vaultId: String, name: String) -> Unit,
     onOpenItem: (itemId: String) -> Unit,
     onNewItem: (category: ItemCategory) -> Unit,
+    onNewTotp: () -> Unit,
     onDeleteItem: suspend (String) -> Unit,
     onLock: () -> Unit,
     onOpenChangePassword: () -> Unit,
@@ -242,7 +243,7 @@ fun VaultListScreen(
                 },
             )
         },
-        floatingActionButton = { NewItemFab(onNewItem = onNewItem) },
+        floatingActionButton = { NewItemFab(onNewItem = onNewItem, onNewTotp = onNewTotp) },
     ) { paddingValues ->
         Column(modifier = Modifier.fillMaxSize().padding(paddingValues)) {
             if (pendingSyncCount > 0) {

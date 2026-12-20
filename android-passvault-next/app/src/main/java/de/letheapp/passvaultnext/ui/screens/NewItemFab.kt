@@ -3,8 +3,10 @@ package de.letheapp.passvaultnext.ui.screens
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -19,10 +21,11 @@ import de.letheapp.passvaultnext.ui.ui
 /**
  * Plus-Button mit Kategorie-Auswahl (Abschnitt 7.1) — von allen Listen-/Übersichts-Screens
  * gemeinsam genutzt, damit überall dieselbe Auswahl angeboten wird (Spiegel des „+ Neu"-Menüs im
- * Vue-Frontend).
+ * Vue-Frontend). Darunter „TOTP erstellen" (Abschnitt 19.3): öffnet den eigenen TOTP-Screen, in
+ * dem der Schlüssel einem vorhandenen oder neuen Login (App/Webseite) zugeordnet wird.
  */
 @Composable
-fun NewItemFab(onNewItem: (ItemCategory) -> Unit) {
+fun NewItemFab(onNewItem: (ItemCategory) -> Unit, onNewTotp: () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         FloatingActionButton(onClick = { expanded = true }) {
@@ -39,6 +42,15 @@ fun NewItemFab(onNewItem: (ItemCategory) -> Unit) {
                     },
                 )
             }
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text("TOTP erstellen") },
+                leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null) },
+                onClick = {
+                    expanded = false
+                    onNewTotp()
+                },
+            )
         }
     }
 }

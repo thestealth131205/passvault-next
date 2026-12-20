@@ -865,6 +865,13 @@ jeder Berechnung überschrieben (Abschnitt 11).
   lokal per ZXing, das Bild verlässt das Gerät nicht und es wird keine Kamera-Berechtigung
   benötigt) und der laufende Code mit Restlaufzeit und „Kopieren". Aus dem Link werden leere
   Felder Titel (`issuer`) und Benutzername (Konto) vorbelegt.
+- **Plus-Menü → „TOTP erstellen":** eigener Screen. Schlüssel eintippen/einfügen oder QR-Code
+  aus einem Bild lesen (Vorschau des laufenden Codes), danach Ziel wählen: einen vorhandenen
+  Login (App/Webseite, über alle Tresore, durchsuchbar; Anbieter aus dem Link füllt die Suche
+  vor) oder einen neuen Login der Kategorie App bzw. Webseite (Titel/Benutzername aus dem Link
+  vorbelegt, Passwort leer, Biometrie-Bestätigung wie bei jeder Neuanlage, Abschnitt 16). Hat der
+  gewählte Login schon einen anderen Schlüssel, wird vor dem Ersetzen nachgefragt. Gespeichert
+  wird dieselbe Speicherform wie im Editor.
 - **Liste:** Einträge mit Schlüssel zeigen den aktuellen Code; Tippen kopiert ihn.
 - **Zwischenablage:** Codes werden mit `android.content.extra.IS_SENSITIVE` kopiert.
 - **Autofill:** Code-Felder werden erkannt über Android-Hints (`smsOTPCode*`, `2faAppOTPCode*`),

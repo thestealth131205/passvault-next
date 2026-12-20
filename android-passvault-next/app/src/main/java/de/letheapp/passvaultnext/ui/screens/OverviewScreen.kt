@@ -59,6 +59,7 @@ fun OverviewScreen(
     onOpenCategory: (ItemCategory) -> Unit,
     onOpenAddresses: () -> Unit,
     onNewItem: (ItemCategory) -> Unit,
+    onNewTotp: () -> Unit,
     onLock: () -> Unit,
 ) {
     Scaffold(
@@ -105,7 +106,7 @@ fun OverviewScreen(
                 },
             )
         },
-        floatingActionButton = { NewItemFab(onNewItem = onNewItem) },
+        floatingActionButton = { NewItemFab(onNewItem = onNewItem, onNewTotp = onNewTotp) },
     ) { paddingValues ->
         Column(
             modifier = Modifier

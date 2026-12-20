@@ -29,6 +29,7 @@ import de.letheapp.passvaultnext.crypto.ItemCategory
 fun AddressListScreen(
     onBack: () -> Unit,
     onNewItem: (ItemCategory) -> Unit,
+    onNewTotp: () -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -41,7 +42,7 @@ fun AddressListScreen(
                 },
             )
         },
-        floatingActionButton = { NewItemFab(onNewItem = onNewItem) },
+        floatingActionButton = { NewItemFab(onNewItem = onNewItem, onNewTotp = onNewTotp) },
     ) { paddingValues ->
         Box(
             modifier = Modifier.fillMaxSize().padding(paddingValues).padding(32.dp),

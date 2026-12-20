@@ -32,6 +32,7 @@ import de.letheapp.passvaultnext.ui.screens.ItemEditorScreen
 import de.letheapp.passvaultnext.ui.screens.OverviewScreen
 import de.letheapp.passvaultnext.ui.screens.RegisterScreen
 import de.letheapp.passvaultnext.ui.screens.ServerSetupScreen
+import de.letheapp.passvaultnext.ui.screens.TotpSetupScreen
 import de.letheapp.passvaultnext.ui.screens.UnlockScreen
 import de.letheapp.passvaultnext.ui.screens.VaultListScreen
 
@@ -45,6 +46,7 @@ private const val ROUTE_CHANGE_PASSWORD = "change_password"
 private const val ROUTE_ITEM_EDITOR = "item_editor/{itemId}?category={category}"
 private const val ROUTE_IMPORT = "import"
 private const val ROUTE_EXPORT = "export"
+private const val ROUTE_TOTP_SETUP = "totp_setup"
 private const val NEW_ITEM_MARKER = "__new__"
 
 /**
@@ -192,6 +194,7 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                 onOpenCategory = { category -> navController.navigate("vault_list?category=${category.wireValue}") },
                 onOpenAddresses = { navController.navigate(ROUTE_ADDRESS_LIST) },
                 onNewItem = { category -> navController.navigate(newItemRoute(category)) },
+                onNewTotp = { navController.navigate(ROUTE_TOTP_SETUP) },
                 onLock = {
                     app.lockVault()
                     navController.navigate(ROUTE_UNLOCK) { popUpTo(0) }
@@ -203,6 +206,7 @@ fun PassVaultNavHost(app: PassVaultApplication) {
             AddressListScreen(
                 onBack = { navController.popBackStack() },
                 onNewItem = { category -> navController.navigate(newItemRoute(category)) },
+                onNewTotp = { navController.navigate(ROUTE_TOTP_SETUP) },
             )
         }
 
@@ -244,6 +248,7 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                 onRenameVault = { vaultId, name -> vaultRepository.renameVault(vaultId, name) },
                 onOpenItem = { itemId -> navController.navigate("item_editor/$itemId") },
                 onNewItem = { category -> navController.navigate(newItemRoute(category)) },
+                onNewTotp = { navController.navigate(ROUTE_TOTP_SETUP) },
                 onDeleteItem = { itemId -> vaultRepository.deleteItem(itemId) },
                 onLock = {
                     app.lockVault()
@@ -258,6 +263,27 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                         ?: throw IllegalStateException("PassVault Next ist nicht mit einem Server verbunden.")
                 },
                 initialCategory = initialCategory,
+            )
+        }
+
+        composable(ROUTE_TOTP_SETUP) {
+            val vaultRepository = app.vaultRepository ?: return@composable
+            val vaultState by vaultRepository.state.collectAsState()
+            val activity = LocalContext.current as FragmentActivity
+            val logins = remember(vaultState) {
+                vaultState.allItemsNewestFirst.filter { it.second.resolvedCategory.isAutofillCandidate }
+            }
+            TotpSetupScreen(
+                logins = logins,
+                vaultNameOf = { itemId -> vaultState.vaultIdOf(itemId)?.let { vaultState.displayName(it) } },
+                onAttachToExisting = { itemId, item -> vaultRepository.updateItem(itemId, item) },
+                onCreateNew = { item ->
+                    // Neue Daten hochladen verlangt immer eine Biometrie-Bestätigung (Abschnitt 16).
+                    BiometricConfirmation.require(activity, "Neuen Eintrag speichern", item.title)
+                    vaultRepository.createItem(item)
+                },
+                onDone = { navController.popBackStack() },
+                onCancel = { navController.popBackStack() },
             )
         }
 
