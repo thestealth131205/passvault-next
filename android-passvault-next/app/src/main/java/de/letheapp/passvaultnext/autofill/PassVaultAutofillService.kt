@@ -19,6 +19,7 @@ import android.widget.inline.InlinePresentationSpec
 import androidx.autofill.inline.UiVersions
 import androidx.autofill.inline.v1.InlineSuggestionUi
 import de.letheapp.passvaultnext.PassVaultApplication
+import de.letheapp.passvaultnext.R
 import de.letheapp.passvaultnext.crypto.ItemCategory
 import de.letheapp.passvaultnext.crypto.ItemPlaintext
 import de.letheapp.passvaultnext.data.SessionStatus
@@ -108,17 +109,19 @@ class PassVaultAutofillService : AutofillService() {
             }
             inlinePresentation?.let { datasetBuilder.setInlinePresentation(it) }
 
-            fields.usernameFieldId?.let { id ->
-                val presentation = RemoteViews(packageName, android.R.layout.simple_list_item_1).apply {
-                    setTextViewText(android.R.id.text1, item.username.ifBlank { item.title })
-                }
+            // Ein Dataset füllt beim Antippen ALLE erkannten Felder gleichzeitig (Benutzername
+            // und Passwort), egal in welches Feld getippt wurde — dieselbe Darstellung für beide.
+            val presentation = datasetPresentation(
+                primary = item.username.ifBlank { item.title },
+                secondary = if (item.username.isBlank()) "PassVault Next" else item.title.ifBlank { fields.domainOrPackage },
+            )
+            // Leerer Benutzername würde ein bereits getipptes Feld überschreiben — dann nur das
+            // Passwort füllen.
+            fields.usernameFieldId?.takeIf { item.username.isNotBlank() || fields.passwordFieldId == null }?.let { id ->
                 datasetBuilder.setValue(id, AutofillValue.forText(item.username), presentation)
                 hasValue = true
             }
             fields.passwordFieldId?.let { id ->
-                val presentation = RemoteViews(packageName, android.R.layout.simple_list_item_1).apply {
-                    setTextViewText(android.R.id.text1, "${item.title} — Passwort")
-                }
                 datasetBuilder.setValue(id, AutofillValue.forText(item.password), presentation)
                 hasValue = true
             }
@@ -138,15 +141,17 @@ class PassVaultAutofillService : AutofillService() {
     }
 
     override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
-        val structure = request.fillContexts.lastOrNull()?.structure
-        if (structure == null) {
+        if (request.fillContexts.isEmpty()) {
             callback.onFailure("Keine Formularstruktur übermittelt.")
             return
         }
 
-        val fields = AutofillStructureParser.parse(structure)
-        val username = fields.filledUsername
-        val password = fields.filledPassword
+        // Alle Kontexte der Sitzung auswerten: Bei mehrstufigen Logins steht der Benutzername in
+        // einem früheren Kontext als das Passwort. Der jüngste nicht-leere Wert gewinnt.
+        val parsedContexts = request.fillContexts.map { AutofillStructureParser.parse(it.structure) }
+        val fields = parsedContexts.last()
+        val username = parsedContexts.mapNotNull { it.filledUsername?.takeIf(String::isNotBlank) }.lastOrNull()
+        val password = parsedContexts.mapNotNull { it.filledPassword?.takeIf(String::isNotBlank) }.lastOrNull()
         if (password.isNullOrBlank()) {
             callback.onFailure("Kein Passwort zum Speichern gefunden.")
             return
@@ -198,9 +203,7 @@ class PassVaultAutofillService : AutofillService() {
 
         val pendingIntent = openAppPendingIntent(0)
 
-        val presentation = RemoteViews(packageName, android.R.layout.simple_list_item_1).apply {
-            setTextViewText(android.R.id.text1, "PassVault Next entsperren")
-        }
+        val presentation = datasetPresentation("PassVault Next entsperren", "Zum Anzeigen der Anmeldedaten tippen")
 
         val builder = FillResponse.Builder()
             .setAuthentication(authFieldIds, pendingIntent.intentSender, presentation)
@@ -213,12 +216,31 @@ class PassVaultAutofillService : AutofillService() {
         return builder.build()
     }
 
+    /**
+     * „In PassVault speichern?"-Angebot. Pflichtfeld ist nur das Passwort, der Benutzername ist
+     * optional (manche Formulare haben keinen bzw. er wurde schon auf einer Vorseite abgefragt).
+     * [SaveInfo.FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE]: Viele Apps und Single-Page-Webseiten schicken
+     * kein echtes Formular ab, sondern blenden die Felder nach dem Login nur aus — ohne das Flag
+     * würde Android den Speichern-Dialog dann nie anzeigen.
+     */
     private fun buildSaveInfo(fields: AutofillFormFields): SaveInfo? {
         if (!SettingsStore(this).offerToSavePasswords) return null
         val passwordId = fields.passwordFieldId ?: return null
-        val requiredIds = listOfNotNull(fields.usernameFieldId, passwordId).toTypedArray()
-        return SaveInfo.Builder(SaveInfo.SAVE_DATA_TYPE_PASSWORD, requiredIds).build()
+        val builder = SaveInfo.Builder(
+            SaveInfo.SAVE_DATA_TYPE_PASSWORD or
+                (if (fields.usernameFieldId != null) SaveInfo.SAVE_DATA_TYPE_USERNAME else 0),
+            arrayOf(passwordId),
+        )
+        fields.usernameFieldId?.let { builder.setOptionalIds(arrayOf(it)) }
+        builder.setFlags(SaveInfo.FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE)
+        return builder.build()
     }
+
+    private fun datasetPresentation(primary: String, secondary: String): RemoteViews =
+        RemoteViews(packageName, R.layout.autofill_dataset_item).apply {
+            setTextViewText(R.id.autofill_primary, primary)
+            setTextViewText(R.id.autofill_secondary, secondary)
+        }
 
     private fun openAppPendingIntent(requestCode: Int): PendingIntent {
         val unlockIntent = Intent(this, MainActivity::class.java)

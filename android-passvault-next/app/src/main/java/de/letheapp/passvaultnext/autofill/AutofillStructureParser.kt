@@ -42,12 +42,8 @@ object AutofillStructureParser {
                 val webDomain = node.webDomain?.takeIf { it.isNotBlank() } ?: inheritedWebDomain
                 if (firstWebDomain == null && webDomain != null) firstWebDomain = webDomain
 
-                val hints = node.autofillHints
-                val isPasswordField = hints?.any { it == View.AUTOFILL_HINT_PASSWORD } == true ||
-                    isPasswordInputType(node.inputType)
-                val isUsernameField = hints?.any {
-                    it == View.AUTOFILL_HINT_USERNAME || it == View.AUTOFILL_HINT_EMAIL_ADDRESS
-                } == true || (!isPasswordField && isLikelyUsernameField(node))
+                val isPasswordField = isPasswordField(node)
+                val isUsernameField = !isPasswordField && isUsernameField(node)
 
                 if (isPasswordField && passwordFieldId == null) {
                     passwordFieldId = node.autofillId
@@ -79,23 +75,69 @@ object AutofillStructureParser {
     }
 
     /**
-     * Viele Login-Formulare (nativ wie Web) setzen keine expliziten `autofillHints` auf dem
-     * Benutzername-/E-Mail-Feld. Ohne diesen Fallback würde der Service dort nur das Passwortfeld
-     * erkennen und mangels zweitem Treffer gar kein Dataset anbieten. Die Heuristik prüft
-     * `inputType` (Text/E-Mail-Variante, keine Zahlen-/Passwort-Variante) kombiniert mit
-     * Schlüsselwörtern in Hint-Text, Ressourcen-ID oder HTML-`name`/`id`/`type`-Attributen.
+     * Passwortfeld-Erkennung. Chromium-Browser (Brave, Chrome, Edge, WebView) liefern Webformulare
+     * als virtuelle Struktur: `autofillHints` enthalten dort die rohen Tokens des HTML-
+     * `autocomplete`-Attributs (z. B. `current-password`/`new-password`, nicht Androids
+     * `password`), `inputType` bleibt meist 0 und der Feldtyp steht nur in `htmlInfo` (`type=password`).
+     * Ohne diese Fälle wurde in Browsern nur das Benutzername-Feld gefüllt und mangels
+     * Passwortfeld nie ein „Speichern?"-Dialog angeboten.
      */
-    private fun isLikelyUsernameField(node: AssistStructure.ViewNode): Boolean {
-        val inputClass = node.inputType and android.text.InputType.TYPE_MASK_CLASS
-        val variation = node.inputType and android.text.InputType.TYPE_MASK_VARIATION
-        val isEligibleClass = inputClass == android.text.InputType.TYPE_CLASS_TEXT &&
-            variation != android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD &&
-            variation != android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD &&
-            variation != android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-        if (!isEligibleClass) return false
+    private fun isPasswordField(node: AssistStructure.ViewNode): Boolean {
+        if (isNonFillableHtmlInput(node)) return false
+        val hints = node.autofillHints.orEmpty().map { it.lowercase() }
+        if (hints.any { it in PASSWORD_HINTS }) return true
+        if (isPasswordInputType(node.inputType)) return true
+        if (htmlAttribute(node, "type")?.lowercase() == "password") return true
+        val autocomplete = htmlAttribute(node, "autocomplete")?.lowercase().orEmpty()
+        if (autocomplete.split(' ').any { it in PASSWORD_HINTS }) return true
+        val computed = listOfNotNull(
+            htmlAttribute(node, "ua-autofill-hints"),
+            htmlAttribute(node, "computed-autofill-hints"),
+            htmlAttribute(node, "crowdsourcing-autofill-hints"),
+        ).joinToString(",").uppercase()
+        return computed.split(',', ' ').any { it.trim() in CHROMIUM_PASSWORD_TYPES }
+    }
 
-        if (variation == android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
-            variation == android.text.InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
+    /**
+     * Benutzername-/E-Mail-Erkennung: explizite Hints (Android-Konstanten und `autocomplete`-
+     * Tokens), danach Heuristik über `inputType`/HTML-Typ plus Schlüsselwörter in Hint-Text,
+     * Ressourcen-ID, Label oder HTML-`name`/`id`/`autocomplete`.
+     */
+    private fun isUsernameField(node: AssistStructure.ViewNode): Boolean {
+        if (isNonFillableHtmlInput(node)) return false
+        val hints = node.autofillHints.orEmpty().map { it.lowercase() }
+        if (hints.any { it in USERNAME_HINTS }) return true
+        val autocomplete = htmlAttribute(node, "autocomplete")?.lowercase().orEmpty()
+        if (autocomplete.split(' ').any { it in USERNAME_HINTS }) return true
+        val computed = listOfNotNull(
+            htmlAttribute(node, "ua-autofill-hints"),
+            htmlAttribute(node, "computed-autofill-hints"),
+            htmlAttribute(node, "crowdsourcing-autofill-hints"),
+        ).joinToString(",").uppercase()
+        if (computed.split(',', ' ').any { it.trim() in CHROMIUM_USERNAME_TYPES }) return true
+        return isLikelyUsernameField(node)
+    }
+
+    private fun isLikelyUsernameField(node: AssistStructure.ViewNode): Boolean {
+        val htmlType = htmlAttribute(node, "type")?.lowercase()
+        val isEligible = if (node.htmlInfo != null && node.inputType == 0) {
+            // Web-Feld ohne inputType (Chromium): nur Text-/E-Mail-artige Eingabefelder.
+            node.htmlInfo?.tag?.lowercase() == "input" && (htmlType == null || htmlType in USERNAME_HTML_TYPES)
+        } else {
+            val inputClass = node.inputType and android.text.InputType.TYPE_MASK_CLASS
+            val variation = node.inputType and android.text.InputType.TYPE_MASK_VARIATION
+            inputClass == android.text.InputType.TYPE_CLASS_TEXT &&
+                variation != android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD &&
+                variation != android.text.InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD &&
+                variation != android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        }
+        if (!isEligible) return false
+
+        if (htmlType == "email") return true
+        val variation = node.inputType and android.text.InputType.TYPE_MASK_VARIATION
+        if ((node.inputType and android.text.InputType.TYPE_MASK_CLASS) == android.text.InputType.TYPE_CLASS_TEXT &&
+            (variation == android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+                variation == android.text.InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS)
         ) {
             return true
         }
@@ -103,18 +145,51 @@ object AutofillStructureParser {
         val candidates = listOfNotNull(
             node.hint?.toString(),
             node.idEntry,
-            node.htmlInfo?.attributes?.firstOrNull { it.first == "name" }?.second,
-            node.htmlInfo?.attributes?.firstOrNull { it.first == "id" }?.second,
-            node.htmlInfo?.attributes?.firstOrNull { it.first == "type" }?.second,
-            node.htmlInfo?.attributes?.firstOrNull { it.first == "autocomplete" }?.second,
-        ).joinToString(" ") { it.toString() }.lowercase()
+            htmlAttribute(node, "name"),
+            htmlAttribute(node, "id"),
+            htmlAttribute(node, "label"),
+            htmlAttribute(node, "placeholder"),
+            htmlAttribute(node, "autocomplete"),
+        ).joinToString(" ").lowercase()
 
         return USERNAME_KEYWORDS.any { candidates.contains(it) }
     }
 
+    /** Versteckte Felder, Buttons, Checkboxen und Suchfelder werden nie befüllt. */
+    private fun isNonFillableHtmlInput(node: AssistStructure.ViewNode): Boolean {
+        val type = htmlAttribute(node, "type")?.lowercase() ?: return false
+        return type in NON_FILLABLE_HTML_TYPES
+    }
+
+    private fun htmlAttribute(node: AssistStructure.ViewNode, name: String): String? =
+        node.htmlInfo?.attributes?.firstOrNull { it.first.toString().equals(name, ignoreCase = true) }
+            ?.second?.toString()?.takeIf { it.isNotBlank() }
+
+    private val PASSWORD_HINTS = setOf(
+        View.AUTOFILL_HINT_PASSWORD.lowercase(), "current-password", "new-password",
+    )
+
+    private val USERNAME_HINTS = setOf(
+        View.AUTOFILL_HINT_USERNAME.lowercase(), View.AUTOFILL_HINT_EMAIL_ADDRESS.lowercase(),
+        "email",
+    )
+
+    /** Feldtyp-Namen aus Chromiums Formular-Heuristik (`ua-`/`computed-autofill-hints`). */
+    private val CHROMIUM_PASSWORD_TYPES = setOf(
+        "PASSWORD", "ACCOUNT_CREATION_PASSWORD", "NEW_PASSWORD", "CONFIRMATION_PASSWORD",
+    )
+
+    private val CHROMIUM_USERNAME_TYPES = setOf("USERNAME", "EMAIL_ADDRESS", "SINGLE_USERNAME")
+
+    private val USERNAME_HTML_TYPES = setOf("text", "email", "tel")
+
+    private val NON_FILLABLE_HTML_TYPES = setOf(
+        "hidden", "submit", "button", "checkbox", "radio", "search", "image", "reset", "file",
+    )
+
     private val USERNAME_KEYWORDS = listOf(
         "username", "user_name", "user-name", "userid", "user_id", "login", "anmelde",
-        "benutzer", "email", "e-mail", "mail", "account",
+        "benutzer", "email", "e-mail", "mail", "account", "kennung",
     )
 
     private fun isPasswordInputType(inputType: Int): Boolean {
