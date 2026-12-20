@@ -80,9 +80,10 @@ class PassVaultAutofillService : AutofillService() {
         } else {
             AppMatchPolicy.targetFor(this, fields.domainOrPackage)
         }
-        val matchingItems = vaultRepository.state.value.decryptedItems.values
+        // Vorschläge von neu nach alt (Abschnitt 18.1: Sortierung nach Änderungszeitpunkt).
+        val matchingItems = vaultRepository.state.value.allItemsNewestFirst
+            .map { it.second }
             .filter { item -> item.resolvedCategory.isAutofillCandidate && DomainMatcher.matches(item, target) }
-            .sortedWith(compareBy({ it.title.lowercase() }, { it.username.lowercase() }))
 
         val saveInfo = buildSaveInfo(fields)
 
@@ -188,7 +189,14 @@ class PassVaultAutofillService : AutofillService() {
 
         // Hochladen erst nach Biometrie-Bestätigung (Abschnitt 16) — die Zugangsdaten bleiben bis
         // dahin nur im Prozessspeicher ([AutofillSaveActivity.PendingSaves]).
-        val token = AutofillSaveActivity.PendingSaves.put(item)
+        // Ziel wie beim Ausfüllen bestimmen, damit der Speichern-Schritt einen bestehenden Login
+        // derselben Seite/App erkennt und aktualisiert statt eine Dublette anzulegen (Abschnitt 18.3).
+        val saveTarget: MatchTarget = if (fields.isWeb) {
+            MatchTarget.Web(fields.domainOrPackage)
+        } else {
+            AppMatchPolicy.targetFor(this, fields.domainOrPackage)
+        }
+        val token = AutofillSaveActivity.PendingSaves.put(AutofillSaveActivity.PendingSave(item, saveTarget))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             callback.onSuccess(AutofillSaveActivity.buildPendingIntent(this, token).intentSender)
         } else {

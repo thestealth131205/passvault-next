@@ -7,7 +7,7 @@
                     v-for="v in vaultStore.vaults"
                     :key="v.vaultId"
                     :name="vaultStore.vaultDisplayName(v.vaultId)"
-                    :active="v.vaultId === vaultStore.activeVaultId && activeCategory === 'all'"
+                    :active="mainView === 'items' && v.vaultId === vaultStore.activeVaultId && activeCategory === 'all'"
                     @click="onSelectVault(v.vaultId)">
                     <template #icon>
                         <NcIconSvgWrapper :path="mdiSafe" />
@@ -28,8 +28,8 @@
                 <NcAppNavigationCaption name="Kategorien" />
                 <NcAppNavigationItem
                     name="Alle Einträge"
-                    :active="activeCategory === 'all'"
-                    @click="activeCategory = 'all'">
+                    :active="mainView === 'items' && activeCategory === 'all'"
+                    @click="onSelectCategory('all')">
                     <template #icon>
                         <NcIconSvgWrapper :path="mdiFormatListBulleted" />
                     </template>
@@ -41,13 +41,23 @@
                     v-for="cat in ITEM_CATEGORIES"
                     :key="cat"
                     :name="ITEM_CATEGORY_LABELS[cat]"
-                    :active="activeCategory === cat"
-                    @click="activeCategory = cat">
+                    :active="mainView === 'items' && activeCategory === cat"
+                    @click="onSelectCategory(cat)">
                     <template #icon>
                         <NcIconSvgWrapper :path="CATEGORY_META[cat].icon" />
                     </template>
                     <template #counter>
                         <NcCounterBubble :count="categoryCounts[cat]" />
+                    </template>
+                </NcAppNavigationItem>
+
+                <NcAppNavigationCaption name="Verwaltung" />
+                <NcAppNavigationItem
+                    name="Doppelte Einträge"
+                    :active="mainView === 'duplicates'"
+                    @click="openDuplicates">
+                    <template #icon>
+                        <NcIconSvgWrapper :path="mdiContentDuplicate" />
                     </template>
                 </NcAppNavigationItem>
             </template>
@@ -84,7 +94,28 @@
                 <h2 class="passvault-main__title">
                     {{ headerTitle }}
                 </h2>
+                <NcButton
+                    v-if="mainView === 'duplicates'"
+                    variant="secondary"
+                    :disabled="duplicatesLoading"
+                    @click="openDuplicates">
+                    <template #icon>
+                        <NcIconSvgWrapper :path="mdiRefresh" />
+                    </template>
+                    Neu prüfen
+                </NcButton>
+                <NcButton
+                    v-if="mainView === 'items' && !selectionMode"
+                    variant="secondary"
+                    :disabled="activeItemEntries.length === 0"
+                    @click="startSelection">
+                    <template #icon>
+                        <NcIconSvgWrapper :path="mdiCheckboxMultipleMarkedOutline" />
+                    </template>
+                    Auswählen
+                </NcButton>
                 <NcActions
+                    v-if="mainView === 'items' && !selectionMode"
                     menu-name="Neu"
                     variant="secondary"
                     :disabled="!vaultStore.activeVaultId"
@@ -103,6 +134,28 @@
                         {{ ITEM_CATEGORY_SINGULAR[cat] }}
                     </NcActionButton>
                 </NcActions>
+            </div>
+
+            <DuplicatesView v-if="mainView === 'duplicates'" :loading="duplicatesLoading" />
+
+            <template v-else>
+            <div v-if="selectionMode" class="passvault-main__selection">
+                <span class="passvault-main__selection-count">
+                    {{ selectedIds.size }} ausgewählt
+                </span>
+                <NcButton variant="tertiary" :disabled="filteredItemEntries.length === 0" @click="selectAllVisible">
+                    Alle angezeigten auswählen ({{ filteredItemEntries.length }})
+                </NcButton>
+                <NcButton variant="tertiary" :disabled="selectedIds.size === 0" @click="selectedIds = new Set()">
+                    Auswahl aufheben
+                </NcButton>
+                <NcButton variant="error" :disabled="selectedIds.size === 0" @click="openBulkDelete">
+                    <template #icon>
+                        <NcIconSvgWrapper :path="mdiDelete" />
+                    </template>
+                    Löschen
+                </NcButton>
+                <NcButton variant="secondary" @click="stopSelection">Fertig</NcButton>
             </div>
 
             <div class="passvault-main__search">
@@ -132,16 +185,33 @@
                     v-for="entry in filteredItemEntries"
                     :key="entry.itemId"
                     :item="entry.item"
+                    :timestamps="entry.timestamps"
+                    :selectable="selectionMode"
+                    :selected="selectedIds.has(entry.itemId)"
+                    @toggle-select="toggleSelected(entry.itemId)"
                     @edit="onEditItem(entry.itemId, entry.item)"
-                    @delete="onDeleteItem(entry.itemId)" />
+                    @delete="onRequestDeleteItem(entry.itemId)" />
             </div>
+            </template>
         </NcAppContent>
+
+        <ConfirmDeleteDialog
+            v-if="deleteDialog"
+            :count="deleteDialog.itemIds.length"
+            :detail="deleteDialog.detail"
+            :busy="deleteBusy"
+            :done="deleteDone"
+            :total="deleteDialog.itemIds.length"
+            :error-message="deleteError"
+            @close="deleteDialog = null"
+            @confirm="onConfirmDelete" />
 
         <ItemEditorDialog
             v-if="editorOpen"
             :initial="editorInitial"
             :saving="editorSaving"
             :item-id="editingItemId"
+            :timestamps="editorTimestamps"
             :category="editorCategory"
             @close="editorOpen = false"
             @save="onSaveItem" />
@@ -162,16 +232,21 @@
 
 <script setup lang="ts">
 import {
+    mdiCheckboxMultipleMarkedOutline,
+    mdiContentDuplicate,
+    mdiDelete,
     mdiFormatListBulleted,
     mdiLock,
     mdiLockReset,
     mdiPencil,
     mdiPlus,
+    mdiRefresh,
     mdiSafe,
     mdiTrayArrowDown,
 } from '@mdi/js'
 import { computed, ref } from 'vue'
 import NcActionButton from '@nextcloud/vue/components/NcActionButton'
+import NcButton from '@nextcloud/vue/components/NcButton'
 import NcActions from '@nextcloud/vue/components/NcActions'
 import NcAppContent from '@nextcloud/vue/components/NcAppContent'
 import NcAppNavigation from '@nextcloud/vue/components/NcAppNavigation'
@@ -184,6 +259,8 @@ import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
 import { CATEGORY_META } from '../components/categoryMeta'
 import ChangePasswordDialog from '../components/ChangePasswordDialog.vue'
+import ConfirmDeleteDialog from '../components/ConfirmDeleteDialog.vue'
+import DuplicatesView from '../components/DuplicatesView.vue'
 import ImportDialog from '../components/ImportDialog.vue'
 import ItemCard from '../components/ItemCard.vue'
 import ItemEditorDialog from '../components/ItemEditorDialog.vue'
@@ -195,8 +272,10 @@ import {
     resolveItemCategory,
 } from '../crypto/constants'
 import type { ItemCategory, ItemPlaintext } from '../crypto/constants'
+import type { ItemTimestamps } from '../items/timestamps'
 import { useSessionStore } from '../stores/session'
 import { useVaultStore } from '../stores/vault'
+import type { ItemEntry } from '../stores/vault'
 
 const session = useSessionStore()
 const vaultStore = useVaultStore()
@@ -212,19 +291,28 @@ const editingItemId = ref<string | null>(null)
 const editorCategory = ref<ItemCategory>('website')
 const activeCategory = ref<ItemCategory | 'all'>('all')
 const vaultNameDialog = ref<{ mode: 'create' | 'rename'; vaultId: string | null; initialName: string } | null>(null)
+const editorTimestamps = ref<ItemTimestamps | null>(null)
+
+/** Hauptbereich: Eintragsliste oder Dubletten-Ansicht (Abschnitt 18.3). */
+const mainView = ref<'items' | 'duplicates'>('items')
+const duplicatesLoading = ref(false)
+
+/** Auswahl-Modus fürs Sammel-Löschen (Abschnitt 18.2). */
+const selectionMode = ref(false)
+const selectedIds = ref<Set<string>>(new Set())
+const deleteDialog = ref<{ itemIds: string[]; detail: string } | null>(null)
+const deleteBusy = ref(false)
+const deleteDone = ref(0)
+const deleteError = ref('')
 
 void vaultStore.loadVaults().catch((error: unknown) => {
     errorMessage.value = error instanceof Error ? error.message : 'Tresore konnten nicht geladen werden.'
 })
 
-const activeItemEntries = computed(() => {
+/** Einträge des aktiven Tresors, neuester zuerst (Abschnitt 18.1). */
+const activeItemEntries = computed<ItemEntry[]>(() => {
     const vaultId = vaultStore.activeVaultId
-    if (!vaultId) {
-        return []
-    }
-    return (vaultStore.itemsByVault[vaultId] ?? [])
-        .map((dto) => ({ itemId: dto.itemId, item: vaultStore.decryptedItems[dto.itemId] }))
-        .filter((entry): entry is { itemId: string; item: ItemPlaintext } => !!entry.item)
+    return vaultId ? vaultStore.entriesForVault(vaultId) : []
 })
 
 const categoryCounts = computed(() => {
@@ -258,6 +346,9 @@ const filteredItemEntries = computed(() => {
 })
 
 const headerTitle = computed(() => {
+    if (mainView.value === 'duplicates') {
+        return 'Doppelte Einträge'
+    }
     const vaultName = vaultStore.activeVaultId ? vaultStore.vaultDisplayName(vaultStore.activeVaultId) : 'PassVault'
     return activeCategory.value === 'all' ? vaultName : `${vaultName} · ${ITEM_CATEGORY_LABELS[activeCategory.value]}`
 })
@@ -273,6 +364,8 @@ function openRename(vaultId: string): void {
 async function onSelectVault(vaultId: string): Promise<void> {
     errorMessage.value = ''
     activeCategory.value = 'all'
+    mainView.value = 'items'
+    stopSelection()
     try {
         await vaultStore.selectVault(vaultId)
     } catch (error) {
@@ -284,9 +377,113 @@ function onLock(): void {
     session.lock()
 }
 
+function onSelectCategory(category: ItemCategory | 'all'): void {
+    activeCategory.value = category
+    mainView.value = 'items'
+}
+
+/** Lädt alle Tresore (Dubletten können tresorübergreifend sein) und zeigt die Dubletten-Ansicht. */
+async function openDuplicates(): Promise<void> {
+    errorMessage.value = ''
+    stopSelection()
+    mainView.value = 'duplicates'
+    duplicatesLoading.value = true
+    try {
+        await vaultStore.loadAllVaultItems()
+    } catch (error) {
+        errorMessage.value = error instanceof Error ? error.message : 'Einträge konnten nicht geladen werden.'
+    } finally {
+        duplicatesLoading.value = false
+    }
+}
+
+function startSelection(): void {
+    selectedIds.value = new Set()
+    selectionMode.value = true
+}
+
+function stopSelection(): void {
+    selectionMode.value = false
+    selectedIds.value = new Set()
+}
+
+function toggleSelected(itemId: string): void {
+    const next = new Set(selectedIds.value)
+    if (next.has(itemId)) {
+        next.delete(itemId)
+    } else {
+        next.add(itemId)
+    }
+    selectedIds.value = next
+}
+
+function selectAllVisible(): void {
+    const next = new Set(selectedIds.value)
+    for (const entry of filteredItemEntries.value) {
+        next.add(entry.itemId)
+    }
+    selectedIds.value = next
+}
+
+function openBulkDelete(): void {
+    // Nur Einträge des aktiven Tresors, die es noch gibt — die Auswahl wird beim Tresor-Wechsel geleert.
+    const existing = new Set(activeItemEntries.value.map((entry) => entry.itemId))
+    const itemIds = [...selectedIds.value].filter((id) => existing.has(id))
+    const visible = new Set(filteredItemEntries.value.map((entry) => entry.itemId))
+    const hidden = itemIds.filter((id) => !visible.has(id)).length
+    openDeleteDialog(
+        itemIds,
+        hidden > 0 ? `${hidden} davon ${hidden === 1 ? 'ist' : 'sind'} durch Suche oder Kategorie gerade ausgeblendet.` : '',
+    )
+}
+
+function onRequestDeleteItem(itemId: string): void {
+    const title = vaultStore.decryptedItems[itemId]?.title ?? ''
+    openDeleteDialog([itemId], title ? `„${title}"` : '')
+}
+
+function openDeleteDialog(itemIds: string[], detail: string): void {
+    if (itemIds.length === 0) {
+        return
+    }
+    deleteError.value = ''
+    deleteDone.value = 0
+    deleteDialog.value = { itemIds, detail }
+}
+
+async function onConfirmDelete(): Promise<void> {
+    if (!deleteDialog.value) {
+        return
+    }
+    const itemIds = deleteDialog.value.itemIds
+    deleteBusy.value = true
+    deleteError.value = ''
+    try {
+        if (itemIds.length === 1 && itemIds[0]) {
+            await vaultStore.deleteItem(itemIds[0])
+            deleteDone.value = 1
+        } else {
+            await vaultStore.deleteItems(itemIds, (done) => {
+                deleteDone.value = done
+            })
+        }
+        const next = new Set(selectedIds.value)
+        for (const id of itemIds) {
+            next.delete(id)
+        }
+        selectedIds.value = next
+        deleteDialog.value = null
+    } catch (error) {
+        deleteError.value = error instanceof Error ? error.message : 'Löschen fehlgeschlagen.'
+    } finally {
+        deleteBusy.value = false
+    }
+}
+
 function onNewItem(category: ItemCategory): void {
     editingItemId.value = null
     editorInitial.value = null
+    editorTimestamps.value = null
     editorCategory.value = category
     editorOpen.value = true
 }
@@ -294,6 +491,7 @@ function onNewItem(category: ItemCategory): void {
 function onEditItem(itemId: string, item: ItemPlaintext): void {
     editingItemId.value = itemId
     editorInitial.value = item
+    editorTimestamps.value = activeItemEntries.value.find((entry) => entry.itemId === itemId)?.timestamps ?? null
     editorOpen.value = true
 }
 
@@ -314,14 +512,6 @@ async function onSaveItem(item: ItemPlaintext): Promise<void> {
     }
 }
 
-async function onDeleteItem(itemId: string): Promise<void> {
-    errorMessage.value = ''
-    try {
-        await vaultStore.deleteItem(itemId)
-    } catch (error) {
-        errorMessage.value = error instanceof Error ? error.message : 'Eintrag konnte nicht gelöscht werden.'
-    }
-}
 </script>
 
 <style scoped>
@@ -352,6 +542,22 @@ async function onDeleteItem(itemId: string): Promise<void> {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.passvault-main__selection {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 12px 16px 0;
+    padding: 8px 12px;
+    border-radius: var(--border-radius-large);
+    background-color: var(--color-primary-element-light);
+}
+
+.passvault-main__selection-count {
+    font-weight: bold;
+    margin-right: 8px;
 }
 
 .passvault-main__search {

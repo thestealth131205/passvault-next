@@ -13,7 +13,7 @@ Verschlüsselungs-Schlüssel verlassen niemals den Client (Android-App bzw. Brow
 
 Die vollständige kryptografische Spezifikation liegt im Repository unter docs/crypto-spec.md.
     ]]></description>
-    <version>0.2.1</version>
+    <version>0.2.2</version>
     <licence>MIT</licence>
     <author mail="thestealth131205@googlemail.com">thestealth131205</author>
     <namespace>PassvaultNext</namespace>

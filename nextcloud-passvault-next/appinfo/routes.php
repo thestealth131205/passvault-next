@@ -32,6 +32,7 @@ return [
         ['name' => 'item#update', 'url' => '/api/v1/items/{itemId}', 'verb' => 'PUT'],
         ['name' => 'item#destroy', 'url' => '/api/v1/items/{itemId}', 'verb' => 'DELETE'],
         ['name' => 'item#lookup', 'url' => '/api/v1/items/lookup', 'verb' => 'GET'],
+        ['name' => 'item#batchDestroy', 'url' => '/api/v1/items/batch-delete', 'verb' => 'POST'],
 
         ['name' => 'attachment#index', 'url' => '/api/v1/items/{itemId}/attachments', 'verb' => 'GET'],
         ['name' => 'attachment#create', 'url' => '/api/v1/items/{itemId}/attachments', 'verb' => 'POST'],

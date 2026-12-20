@@ -323,6 +323,7 @@ fun PassVaultNavHost(app: PassVaultApplication) {
             ItemEditorScreen(
                 existingItemId = existingItemId,
                 existingItem = existingItem,
+                timestamps = if (existingItem != null && existingItemId != null) vaultState.timestampsOf(existingItemId) else null,
                 initialCategory = initialCategory,
                 attachments = existingItemId?.let { vaultState.attachmentsByItem[it] } ?: emptyList(),
                 revealUnlocked = sessionState.revealUnlocked,

@@ -216,13 +216,16 @@ async function handleRequest(request: BackgroundRequest, tabId: number | null, o
         case 'RECORD_SUBMITTED_CREDENTIALS': {
             // Vom Content-Script nach einem bestätigten "Passwort speichern?"-Prompt gesendet
             // (siehe src/content/promptUi.ts). Legt einen neuen Eintrag an oder aktualisiert einen
-            // bestehenden, dessen Domain bereits zu einem gespeicherten Item passt.
+            // bestehenden Login derselben Domain mit demselben Benutzernamen (ohne Groß-/
+            // Kleinschreibung, Abschnitt 18.3) — so entstehen keine Dubletten. Bei mehreren
+            // Treffern gewinnt der neueste (Liste ist neu → alt sortiert).
+            const submittedUsername = request.username.trim().toLowerCase()
             const existing = session
                 .listAllDecryptedItems()
                 .find((entry) => (
                     isAutofillCandidate(entry.item)
                     && itemMatchesHost(entry.item, request.hostname)
-                    && entry.item.username === request.username
+                    && entry.item.username.trim().toLowerCase() === submittedUsername
                 ))
 
             const plainUrl = settings.alwaysOfferPasswords ? (extractRegistrableDomain(request.hostname) ?? '') : ''

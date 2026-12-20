@@ -24,6 +24,10 @@ export interface VaultItemSummary {
     itemId: string
     vaultId: string
     item: ItemPlaintext
+    /** Anlegezeitpunkt in ms (Abschnitt 18.1, verschlüsselter Wert oder Server-Zeitstempel), 0 = unbekannt. */
+    createdAt: number
+    /** Letzter Änderungszeitpunkt in ms; Listen sind danach absteigend sortiert (neu → alt). */
+    updatedAt: number
 }
 
 /** Nachrichten, die an den Hintergrund-Service-Worker gesendet werden (Request-Teil). */

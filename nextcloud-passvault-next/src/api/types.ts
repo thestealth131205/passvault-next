@@ -56,6 +56,11 @@ export interface ItemDto {
     updatedAt: number
 }
 
+export interface BatchDeleteItemsResponse {
+    deleted: string[]
+    notFound: string[]
+}
+
 export interface AttachmentMetaDto {
     attachmentId: string
     itemId: string

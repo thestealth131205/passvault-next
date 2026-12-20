@@ -17,7 +17,18 @@ import {
 import type { AttachmentPlaintext, ItemPlaintext } from '../crypto/constants'
 import { ATTACHMENT_SCHEMA_VERSION, VAULT_NAME_MAX_LENGTH } from '../crypto/constants'
 import { base64ToBytes, bytesToBase64 } from '../crypto/encoding'
+import { isValidItemTimestamp } from '../crypto/keyHierarchy'
+import type { ItemTimestamps } from '../items/timestamps'
+import { compareNewestFirst, resolveItemTimestamps } from '../items/timestamps'
 import { useSessionStore } from './session'
+
+/** Entschlüsselter Eintrag samt Herkunft und Zeitstempeln (Abschnitt 18.1). */
+export interface ItemEntry {
+    itemId: string
+    vaultId: string
+    item: ItemPlaintext
+    timestamps: ItemTimestamps
+}
 
 interface VaultState {
     vaults: VaultDto[]
@@ -56,6 +67,28 @@ export const useVaultStore = defineStore('vault', {
             }
             const items = state.itemsByVault[state.activeVaultId] ?? []
             return items.map((item) => state.decryptedItems[item.itemId]).filter((item): item is ItemPlaintext => !!item)
+        },
+
+        /**
+         * Entschlüsselte Einträge eines Tresors, neuester zuerst (Abschnitt 18.1: Sortierung nach
+         * Änderungszeitpunkt). Einträge, die nicht entschlüsselt werden konnten, fehlen.
+         */
+        entriesForVault(state): (vaultId: string) => ItemEntry[] {
+            return (vaultId: string): ItemEntry[] => {
+                const entries: ItemEntry[] = []
+                for (const dto of state.itemsByVault[vaultId] ?? []) {
+                    const item = state.decryptedItems[dto.itemId]
+                    if (item) {
+                        entries.push({ itemId: dto.itemId, vaultId, item, timestamps: resolveItemTimestamps(item, dto) })
+                    }
+                }
+                return entries.sort(compareNewestFirst)
+            }
+        },
+
+        /** Alle bereits geladenen Einträge über alle Tresore, neuester zuerst. */
+        allLoadedEntries(): ItemEntry[] {
+            return this.vaults.flatMap((vault) => this.entriesForVault(vault.vaultId)).sort(compareNewestFirst)
         },
 
         /** Anzeigename eines Tresors; ohne vergebenen Namen ein Ersatzname aus Position + ID. */
@@ -99,10 +132,47 @@ export const useVaultStore = defineStore('vault', {
             this.activeVaultId = vaultId
             this.loading = true
             try {
-                const response = await itemApi.listItems(vaultId)
-                this.itemsByVault[vaultId] = response.items
-                for (const item of response.items) {
+                await this.loadVaultItems(vaultId)
+            } finally {
+                this.loading = false
+            }
+        },
+
+        /**
+         * Lädt und entschlüsselt die Einträge eines Tresors, ohne die Auswahl zu ändern. Ein
+         * einzelner nicht entschlüsselbarer Eintrag (manipulierter Blob) wird übersprungen, statt
+         * den ganzen Tresor unlesbar zu machen.
+         */
+        async loadVaultItems(vaultId: string): Promise<void> {
+            const session = useSessionStore()
+            const vk = this.requireVaultKey(session, vaultId)
+            const response = await itemApi.listItems(vaultId)
+            const previousIds = (this.itemsByVault[vaultId] ?? []).map((item) => item.itemId)
+            for (const itemId of previousIds) {
+                delete this.decryptedItems[itemId]
+            }
+            this.itemsByVault[vaultId] = response.items
+            for (const item of response.items) {
+                try {
                     this.decryptedItems[item.itemId] = await decryptItem(vk, vaultId, item.itemId, item.blob)
+                } catch {
+                    // übersprungen
+                }
+            }
+        },
+
+        /**
+         * Lädt die Einträge aller Tresore, für die ein Vault Key im Speicher liegt — Grundlage
+         * der Dubletten-Erkennung über alle Tresore hinweg (Abschnitt 18.3).
+         */
+        async loadAllVaultItems(): Promise<void> {
+            const session = useSessionStore()
+            this.loading = true
+            try {
+                for (const vault of this.vaults) {
+                    if (session.vaultKeys[vault.vaultId]) {
+                        await this.loadVaultItems(vault.vaultId)
+                    }
                 }
             } finally {
                 this.loading = false
@@ -198,37 +268,93 @@ export const useVaultStore = defineStore('vault', {
             }
         },
 
+        /**
+         * Legt einen Eintrag im aktiven Tresor an. Anlege- und Änderungszeitpunkt werden
+         * verschlüsselt im Eintrag gesetzt (Abschnitt 18.1).
+         */
         async createItem(item: ItemPlaintext): Promise<void> {
             const vaultId = this.requireActiveVaultId()
             const itemId = crypto.randomUUID()
+            const now = Date.now()
+            const stamped: ItemPlaintext = {
+                ...item,
+                createdAt: isValidItemTimestamp(item.createdAt) ? item.createdAt : now,
+                updatedAt: now,
+            }
 
             await this.writeWithRotationRetry(vaultId, async (currentVk) => {
-                const blob = await encryptItem(currentVk, vaultId, itemId, item)
+                const blob = await encryptItem(currentVk, vaultId, itemId, stamped)
                 await itemApi.createItem(vaultId, itemId, blob)
             })
 
-            this.decryptedItems[itemId] = item
-            await this.refreshActiveVaultMetadata()
+            this.decryptedItems[itemId] = stamped
+            await this.refreshVaultMetadata(vaultId)
         },
 
+        /**
+         * Aktualisiert einen Eintrag in seinem Tresor (nicht zwingend dem aktiven). Der
+         * Anlegezeitpunkt bleibt erhalten — fehlt er im Eintrag, wird der Server-Zeitstempel
+         * übernommen und damit ab jetzt verschlüsselt mitgeführt; `updatedAt` wird neu gesetzt.
+         */
         async updateItem(itemId: string, item: ItemPlaintext): Promise<void> {
-            const vaultId = this.requireActiveVaultId()
+            const vaultId = this.requireVaultIdOfItem(itemId)
+            const dto = (this.itemsByVault[vaultId] ?? []).find((i) => i.itemId === itemId)
+            const now = Date.now()
+            const previous = this.decryptedItems[itemId]
+            const createdAt = isValidItemTimestamp(item.createdAt)
+                ? item.createdAt
+                : previous && isValidItemTimestamp(previous.createdAt)
+                    ? previous.createdAt
+                    : dto && dto.createdAt > 0 ? dto.createdAt * 1000 : now
+            const stamped: ItemPlaintext = { ...item, createdAt, updatedAt: now }
 
             await this.writeWithRotationRetry(vaultId, async (currentVk) => {
-                const blob = await encryptItem(currentVk, vaultId, itemId, item)
+                const blob = await encryptItem(currentVk, vaultId, itemId, stamped)
                 await itemApi.updateItem(itemId, blob)
             })
 
-            this.decryptedItems[itemId] = item
-            await this.refreshActiveVaultMetadata()
+            this.decryptedItems[itemId] = stamped
+            await this.refreshVaultMetadata(vaultId)
         },
 
         async deleteItem(itemId: string): Promise<void> {
-            const vaultId = this.requireActiveVaultId()
             await itemApi.deleteItem(itemId)
-            delete this.decryptedItems[itemId]
-            delete this.attachmentsByItem[itemId]
-            this.itemsByVault[vaultId] = (this.itemsByVault[vaultId] ?? []).filter((i) => i.itemId !== itemId)
+            this.forgetItems([itemId])
+        },
+
+        /**
+         * Sammel-Löschen (Abschnitt 18.2) über beliebige Tresore: teilt große Mengen in Aufrufe zu
+         * höchstens `BATCH_DELETE_MAX_ITEMS` IDs auf. Bricht ein Aufruf ab, bleiben die bereits
+         * gelöschten Einträge gelöscht und werden aus dem Speicher entfernt, bevor der Fehler
+         * weitergereicht wird. `onProgress` meldet die Zahl der bisher verarbeiteten IDs.
+         */
+        async deleteItems(itemIds: string[], onProgress?: (done: number, total: number) => void): Promise<number> {
+            const unique = [...new Set(itemIds)]
+            let deletedCount = 0
+            for (let offset = 0; offset < unique.length; offset += itemApi.BATCH_DELETE_MAX_ITEMS) {
+                const chunk = unique.slice(offset, offset + itemApi.BATCH_DELETE_MAX_ITEMS)
+                const response = await itemApi.batchDeleteItems(chunk)
+                // Auch `notFound` vergessen: diese Einträge existieren auf dem Server nicht (mehr).
+                this.forgetItems([...response.deleted, ...response.notFound])
+                deletedCount += response.deleted.length
+                onProgress?.(Math.min(offset + chunk.length, unique.length), unique.length)
+            }
+            return deletedCount
+        },
+
+        /** Entfernt Einträge samt Anhang-Metadaten aus dem lokalen Zustand. */
+        forgetItems(itemIds: string[]): void {
+            const removed = new Set(itemIds)
+            for (const itemId of itemIds) {
+                delete this.decryptedItems[itemId]
+                delete this.attachmentsByItem[itemId]
+            }
+            for (const vaultId of Object.keys(this.itemsByVault)) {
+                const items = this.itemsByVault[vaultId] ?? []
+                if (items.some((i) => removed.has(i.itemId))) {
+                    this.itemsByVault[vaultId] = items.filter((i) => !removed.has(i.itemId))
+                }
+            }
         },
 
         async loadAttachments(itemId: string): Promise<void> {
@@ -237,12 +363,12 @@ export const useVaultStore = defineStore('vault', {
         },
 
         /**
-         * Verschlüsselt eine lokale Datei mit dem aktiven VK und lädt sie als neuen Anhang hoch
+         * Verschlüsselt eine lokale Datei mit dem VK des Eintrags-Tresors und lädt sie als neuen Anhang hoch
          * (Abschnitt 7). Nutzt denselben `vk_rotation_required`-Retry wie Item-Schreibvorgänge,
          * da Anhänge ebenfalls gegen `VK_ENCRYPTION_LIMIT` zählen.
          */
         async uploadAttachment(itemId: string, file: File): Promise<void> {
-            const vaultId = this.requireActiveVaultId()
+            const vaultId = this.requireVaultIdOfItem(itemId)
             const attachmentId = crypto.randomUUID()
             const data = new Uint8Array(await file.arrayBuffer()) as Uint8Array<ArrayBuffer>
 
@@ -264,7 +390,7 @@ export const useVaultStore = defineStore('vault', {
         /** Lädt einen Anhang herunter und entschlüsselt ihn zu einer herunterladbaren Datei. */
         async downloadAttachment(attachmentId: string, itemId: string): Promise<{ fileName: string; mimeType: string; bytes: Uint8Array<ArrayBuffer> }> {
             const session = useSessionStore()
-            const vaultId = this.requireActiveVaultId()
+            const vaultId = this.requireVaultIdOfItem(itemId)
             const vk = this.requireVaultKey(session, vaultId)
 
             const dto = await attachmentApi.getAttachment(attachmentId)
@@ -341,8 +467,22 @@ export const useVaultStore = defineStore('vault', {
             if (!this.activeVaultId) {
                 return
             }
-            const response = await itemApi.listItems(this.activeVaultId)
-            this.itemsByVault[this.activeVaultId] = response.items
+            await this.refreshVaultMetadata(this.activeVaultId)
+        },
+
+        /** Lädt nur die Metadaten (IDs, Blobs, Server-Zeitstempel) eines Tresors neu, ohne neu zu entschlüsseln. */
+        async refreshVaultMetadata(vaultId: string): Promise<void> {
+            const response = await itemApi.listItems(vaultId)
+            this.itemsByVault[vaultId] = response.items
+        },
+
+        requireVaultIdOfItem(itemId: string): string {
+            for (const [vaultId, items] of Object.entries(this.itemsByVault)) {
+                if (items.some((i) => i.itemId === itemId)) {
+                    return vaultId
+                }
+            }
+            return this.requireActiveVaultId()
         },
 
         requireActiveVaultId(): string {

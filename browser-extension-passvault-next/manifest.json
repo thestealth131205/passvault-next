@@ -2,7 +2,7 @@
     "manifest_version": 3,
     "name": "PassVault Next",
     "description": "Zero-Knowledge-Passwortmanager für PassVault Next: Formular-Erkennung, Speichern-Prompt, Autofill, Passkey-Unterstützung.",
-    "version": "0.1.7",
+    "version": "0.1.8",
     "minimum_chrome_version": "111",
     "action": {
         "default_popup": "src/popup/index.html",

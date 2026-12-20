@@ -1,7 +1,7 @@
 {
     "name": "passvault_next",
     "description": "PassVault Next — Vue 3 + TypeScript Frontend der Nextcloud-Server-App",
-    "version": "0.2.1",
+    "version": "0.2.2",
     "license": "MIT",
     "private": true,
     "type": "module",

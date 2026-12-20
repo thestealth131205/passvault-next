@@ -1,13 +1,27 @@
 <template>
-    <div class="passvault-item-card">
+    <div
+        class="passvault-item-card"
+        :class="{ 'passvault-item-card--selected': selected, 'passvault-item-card--selectable': selectable }"
+        @click="selectable && emit('toggle-select')">
+        <input
+            v-if="selectable"
+            type="checkbox"
+            class="passvault-item-card__checkbox"
+            :checked="selected"
+            :aria-label="`${item.title} auswählen`"
+            @click.stop
+            @change="emit('toggle-select')" />
         <NcIconSvgWrapper class="passvault-item-card__icon" :path="CATEGORY_META[category].icon" :name="ITEM_CATEGORY_SINGULAR[category]" />
 
         <div class="passvault-item-card__main">
             <strong>{{ item.title }}</strong>
             <span v-if="subtitle" class="passvault-item-card__subtitle">{{ subtitle }}</span>
+            <span v-if="timestamps" class="passvault-item-card__meta" :title="timestampTooltip">
+                {{ timestampLabel }}
+            </span>
         </div>
 
-        <div class="passvault-item-card__actions">
+        <div v-if="!selectable" class="passvault-item-card__actions">
             <NcButton v-if="item.password" variant="tertiary" @click="onCopyPassword">
                 {{ copied ? 'Kopiert' : copyLabel }}
             </NcButton>
@@ -23,16 +37,47 @@ import NcButton from '@nextcloud/vue/components/NcButton'
 import NcIconSvgWrapper from '@nextcloud/vue/components/NcIconSvgWrapper'
 import { ITEM_CATEGORY_SINGULAR, resolveItemCategory } from '../crypto/constants'
 import type { ItemPlaintext } from '../crypto/constants'
+import type { ItemTimestamps } from '../items/timestamps'
+import { formatItemTimestamp } from '../items/timestamps'
 import { CATEGORY_META } from './categoryMeta'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
     item: ItemPlaintext
-}>()
+    /** Anlege-/Änderungszeitpunkt (Abschnitt 18.1); ohne Angabe keine Datumszeile. */
+    timestamps?: ItemTimestamps | null
+    /** Auswahl-Modus fürs Sammel-Löschen: Checkbox statt Aktions-Buttons. */
+    selectable?: boolean
+    selected?: boolean
+}>(), {
+    timestamps: null,
+    selectable: false,
+    selected: false,
+})
 
 const emit = defineEmits<{
     edit: []
     delete: []
+    'toggle-select': []
 }>()
+
+const timestampLabel = computed(() => {
+    const t = props.timestamps
+    if (!t) {
+        return ''
+    }
+    if (t.updatedAt > t.createdAt) {
+        return `Geändert ${formatItemTimestamp(t.updatedAt)}`
+    }
+    return `Angelegt ${formatItemTimestamp(t.createdAt)}`
+})
+
+const timestampTooltip = computed(() => {
+    const t = props.timestamps
+    if (!t) {
+        return ''
+    }
+    return `Angelegt: ${formatItemTimestamp(t.createdAt)}\nZuletzt geändert: ${formatItemTimestamp(t.updatedAt)}`
+})
 
 const copied = ref(false)
 
@@ -80,6 +125,27 @@ async function onCopyPassword(): Promise<void> {
 
 .passvault-item-card:hover {
     background-color: var(--color-background-hover);
+}
+
+.passvault-item-card--selectable {
+    cursor: pointer;
+}
+
+.passvault-item-card--selected {
+    background-color: var(--color-primary-element-light);
+}
+
+.passvault-item-card__checkbox {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    cursor: pointer;
+    accent-color: var(--color-primary-element);
+}
+
+.passvault-item-card__meta {
+    color: var(--color-text-maxcontrast);
+    font-size: 0.8em;
 }
 
 .passvault-item-card__icon {

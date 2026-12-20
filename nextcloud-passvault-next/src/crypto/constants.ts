@@ -141,6 +141,13 @@ export interface ItemPlaintext {
     notes: string
     totpSecret: string
     customFields: ItemCustomField[]
+    /**
+     * Abschnitt 7/18.1 — Anlege- und letzter Änderungszeitpunkt als Unix-Zeit in Millisekunden,
+     * verschlüsselt im Eintrag. Optional für Einträge aus der Zeit davor; dann gelten die
+     * Server-Zeitstempel (`ItemDto.createdAt`/`updatedAt`, Sekunden).
+     */
+    createdAt?: number
+    updatedAt?: number
 }
 
 /**

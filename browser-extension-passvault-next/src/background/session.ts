@@ -1,7 +1,13 @@
 import { PassVaultApiClient } from '@/api/client'
 import { ApiException } from '@/api/errors'
 import type { AttachmentMetaDto, ItemDto, VaultDto } from '@/api/types'
-import { ATTACHMENT_SCHEMA_VERSION, type AttachmentPlaintext, type ItemPlaintext } from '@/crypto/constants'
+import {
+    ATTACHMENT_SCHEMA_VERSION,
+    isValidItemTimestamp,
+    resolveItemTimestamps,
+    type AttachmentPlaintext,
+    type ItemPlaintext,
+} from '@/crypto/constants'
 import {
     buildNewVault,
     buildPasswordChange,
@@ -20,7 +26,7 @@ import { base64ToBytes, bytesToBase64 } from '@/crypto/encoding'
 import { wipe } from '@/crypto/memory'
 import { randomId } from '@/crypto/random'
 import type { ServerCredentials } from '@/shared/settings'
-import type { DownloadedAttachment, SessionStatus, SessionStatusPayload } from '@/shared/messages'
+import type { DownloadedAttachment, SessionStatus, SessionStatusPayload, VaultItemSummary } from '@/shared/messages'
 import { PasskeySession, type CreatedPasskeyResult, type PasskeyAssertionResult, type PasskeyMetadataForRp } from './passkeySession'
 
 /**
@@ -277,28 +283,33 @@ export class Session {
         }
     }
 
-    listActiveVaultItems(): Array<{ itemId: string; vaultId: string; item: ItemPlaintext }> {
+    /** Einträge des aktiven Tresors, neuester zuerst (Abschnitt 18.1). */
+    listActiveVaultItems(): VaultItemSummary[] {
         const vaultId = this.data.activeVaultId
         if (!vaultId) return []
-        const items = this.data.itemsByVault.get(vaultId) ?? []
-        const result: Array<{ itemId: string; vaultId: string; item: ItemPlaintext }> = []
-        for (const item of items) {
-            const plaintext = this.data.decryptedItems.get(item.itemId)
-            if (plaintext) result.push({ itemId: item.itemId, vaultId, item: plaintext })
-        }
-        return result
+        return this.summariesNewestFirst([[vaultId, this.data.itemsByVault.get(vaultId) ?? []]])
     }
 
-    /** Alle entschlüsselten Items über alle geladenen Tresore (für domain-basiertes Autofill-Matching). */
-    listAllDecryptedItems(): Array<{ itemId: string; vaultId: string; item: ItemPlaintext }> {
-        const result: Array<{ itemId: string; vaultId: string; item: ItemPlaintext }> = []
-        for (const [vaultId, items] of this.data.itemsByVault.entries()) {
-            for (const item of items) {
-                const plaintext = this.data.decryptedItems.get(item.itemId)
-                if (plaintext) result.push({ itemId: item.itemId, vaultId, item: plaintext })
+    /**
+     * Alle entschlüsselten Items über alle geladenen Tresore (für domain-basiertes
+     * Autofill-Matching), neuester zuerst — Vorschläge erscheinen damit von neu nach alt
+     * (Abschnitt 18.1).
+     */
+    listAllDecryptedItems(): VaultItemSummary[] {
+        return this.summariesNewestFirst([...this.data.itemsByVault.entries()])
+    }
+
+    private summariesNewestFirst(vaults: Array<[string, ItemDto[]]>): VaultItemSummary[] {
+        const result: VaultItemSummary[] = []
+        for (const [vaultId, items] of vaults) {
+            for (const dto of items) {
+                const plaintext = this.data.decryptedItems.get(dto.itemId)
+                if (!plaintext) continue
+                const { createdAt, updatedAt } = resolveItemTimestamps(plaintext, dto)
+                result.push({ itemId: dto.itemId, vaultId, item: plaintext, createdAt, updatedAt })
             }
         }
-        return result
+        return result.sort((a, b) => b.updatedAt - a.updatedAt || a.item.title.localeCompare(b.item.title, 'de'))
     }
 
     /**
@@ -323,37 +334,58 @@ export class Session {
         }
     }
 
+    /** Legt einen Eintrag im aktiven Tresor an; Anlege-/Änderungszeitpunkt werden gesetzt (Abschnitt 18.1). */
     async createItem(item: ItemPlaintext, plainUrl = ''): Promise<string> {
         const vaultId = this.requireActiveVaultId()
         const itemId = randomId()
+        const now = Date.now()
+        const stamped: ItemPlaintext = {
+            ...item,
+            createdAt: isValidItemTimestamp(item.createdAt) ? item.createdAt : now,
+            updatedAt: now,
+        }
 
         await this.writeWithRotationRetry(vaultId, async (vk) => {
-            const blob = await encryptItem(vk, vaultId, itemId, item)
+            const blob = await encryptItem(vk, vaultId, itemId, stamped)
             const api = this.requireApi()
             await api.createItem(vaultId, { itemId, blob: bytesToBase64(blob), plainUrl })
         })
 
-        this.data.decryptedItems.set(itemId, item)
-        await this.refreshActiveVaultMetadata()
+        this.data.decryptedItems.set(itemId, stamped)
+        await this.refreshVaultMetadata(vaultId)
         return itemId
     }
 
+    /**
+     * Aktualisiert einen Eintrag in seinem Tresor (nicht zwingend dem aktiven — Autofill-Treffer
+     * kommen aus allen Tresoren). `createdAt` bleibt erhalten, fehlt es, wird der
+     * Server-Zeitstempel übernommen; `updatedAt` wird neu gesetzt (Abschnitt 18.1).
+     */
     async updateItem(itemId: string, item: ItemPlaintext, plainUrl = ''): Promise<void> {
-        const vaultId = this.requireActiveVaultId()
+        const vaultId = this.vaultIdOfItem(itemId)
+        const dto = (this.data.itemsByVault.get(vaultId) ?? []).find((i) => i.itemId === itemId)
+        const previous = this.data.decryptedItems.get(itemId)
+        const now = Date.now()
+        const createdAt = isValidItemTimestamp(item.createdAt)
+            ? item.createdAt
+            : previous && isValidItemTimestamp(previous.createdAt)
+                ? previous.createdAt
+                : dto && dto.createdAt > 0 ? dto.createdAt * 1000 : now
+        const stamped: ItemPlaintext = { ...item, createdAt, updatedAt: now }
 
         await this.writeWithRotationRetry(vaultId, async (vk) => {
-            const blob = await encryptItem(vk, vaultId, itemId, item)
+            const blob = await encryptItem(vk, vaultId, itemId, stamped)
             const api = this.requireApi()
             await api.updateItem(itemId, { blob: bytesToBase64(blob), plainUrl })
         })
 
-        this.data.decryptedItems.set(itemId, item)
-        await this.refreshActiveVaultMetadata()
+        this.data.decryptedItems.set(itemId, stamped)
+        await this.refreshVaultMetadata(vaultId)
     }
 
     async deleteItem(itemId: string): Promise<void> {
         const api = this.requireApi()
-        const vaultId = this.requireActiveVaultId()
+        const vaultId = this.vaultIdOfItem(itemId)
         await api.deleteItem(itemId)
         this.data.decryptedItems.delete(itemId)
         const items = this.data.itemsByVault.get(vaultId) ?? []
@@ -478,12 +510,18 @@ export class Session {
         }
     }
 
-    private async refreshActiveVaultMetadata(): Promise<void> {
+    private async refreshVaultMetadata(vaultId: string): Promise<void> {
         const api = this.requireApi()
-        const vaultId = this.data.activeVaultId
-        if (!vaultId) return
         const response = await api.listItems(vaultId)
         this.data.itemsByVault.set(vaultId, response.items)
+    }
+
+    /** Tresor, zu dem ein Eintrag gehört; ersatzweise der aktive. */
+    private vaultIdOfItem(itemId: string): string {
+        for (const [vaultId, items] of this.data.itemsByVault.entries()) {
+            if (items.some((i) => i.itemId === itemId)) return vaultId
+        }
+        return this.requireActiveVaultId()
     }
 
     /** Abschnitt 12: Passkey-Vault-Zugriff für `background/index.ts` — stets über die aktive Session, nie direkt instanziiert. */

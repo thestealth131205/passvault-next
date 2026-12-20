@@ -277,14 +277,14 @@ class VaultController extends Controller {
             foreach ($existingItems as $item) {
                 $item->setBlob(base64_encode($newBlobsByItemId[$item->getItemId()]));
                 $item->setEnvelopeVersion(CryptoService::ENVELOPE_VERSION);
-                $item->setUpdatedAt($now);
+                // `updated_at` bleibt bewusst unverändert: Die Rotation ändert keinen Inhalt, und
+                // Clients sortieren Vorschläge nach dem Änderungszeitpunkt (Abschnitt 18.1).
                 $this->itemMapper->update($item);
             }
 
             foreach ($existingAttachments as $attachment) {
                 $attachment->setBlob($newBlobsByAttachmentId[$attachment->getAttachmentId()]);
                 $attachment->setEnvelopeVersion(CryptoService::ENVELOPE_VERSION);
-                $attachment->setUpdatedAt($now);
                 $this->attachmentMapper->update($attachment);
             }
 

@@ -25,6 +25,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
 
+/** Anlege- und Änderungszeitpunkt eines Eintrags in Millisekunden (Abschnitt 18.1), 0 = unbekannt. */
+data class ItemTimestamps(val createdAt: Long, val updatedAt: Long)
+
 /** Entschlüsseltes Ergebnis eines Anhang-Downloads (Abschnitt 7) — Rohbytes plus Metadaten. */
 data class DecryptedAttachment(val fileName: String, val mimeType: String, val bytes: ByteArray)
 
@@ -38,12 +41,45 @@ data class VaultState(
     val attachmentsByItem: Map<String, List<AttachmentMetaDto>> = emptyMap(),
     val loading: Boolean = false,
 ) {
-    val activeItems: List<Pair<String, ItemPlaintext>>
-        get() {
-            val vaultId = activeVaultId ?: return emptyList()
-            val items = itemsByVault[vaultId] ?: emptyList()
-            return items.mapNotNull { item -> decryptedItems[item.itemId]?.let { item.itemId to it } }
-        }
+    /** Server-Metadaten je `itemId` über alle Tresore — einmal pro Zustand berechnet. */
+    private val dtoById: Map<String, ItemDto> by lazy {
+        itemsByVault.values.flatten().associateBy { it.itemId }
+    }
+
+    /** Einträge des aktiven Tresors, neuester zuerst (Abschnitt 18.1). */
+    val activeItems: List<Pair<String, ItemPlaintext>> by lazy<List<Pair<String, ItemPlaintext>>> {
+        val vaultId = activeVaultId ?: return@lazy emptyList()
+        val items = itemsByVault[vaultId] ?: emptyList()
+        items.mapNotNull { item -> decryptedItems[item.itemId]?.let { item.itemId to it } }
+            .sortedWith(newestFirst)
+    }
+
+    /** Alle entschlüsselten Einträge über alle Tresore, neuester zuerst — Reihenfolge der Autofill-Vorschläge. */
+    val allItemsNewestFirst: List<Pair<String, ItemPlaintext>> by lazy {
+        decryptedItems.entries.map { it.key to it.value }.sortedWith(newestFirst)
+    }
+
+    private val newestFirst: Comparator<Pair<String, ItemPlaintext>>
+        get() = compareByDescending<Pair<String, ItemPlaintext>> { timestampsOf(it.first).updatedAt }
+            .thenBy { it.second.title.lowercase() }
+            .thenBy { it.second.username.lowercase() }
+
+    /**
+     * Anlege-/Änderungszeitpunkt (Abschnitt 18.1): die verschlüsselten Werte im Eintrag haben
+     * Vorrang, sonst gelten die Server-Zeitstempel (Sekunden), sonst 0.
+     */
+    fun timestampsOf(itemId: String): ItemTimestamps {
+        val item = decryptedItems[itemId]
+        val dto = dtoById[itemId]
+        val serverCreated = dto?.createdAt?.takeIf { it > 0 }?.times(1000) ?: 0L
+        val serverUpdated = dto?.updatedAt?.takeIf { it > 0 }?.times(1000) ?: 0L
+        val createdAt = item?.createdAt?.takeIf { it > 0 } ?: serverCreated
+        val updatedAt = item?.updatedAt?.takeIf { it > 0 } ?: serverUpdated.takeIf { it > 0 } ?: createdAt
+        return ItemTimestamps(createdAt, maxOf(createdAt, updatedAt))
+    }
+
+    /** Tresor, zu dem ein Eintrag gehört, oder `null`. */
+    fun vaultIdOf(itemId: String): String? = dtoById[itemId]?.vaultId
 
     /** Anzeigename eines Tresors; ohne vergebenen Namen ein Ersatzname (wie im Vue-Frontend). */
     fun displayName(vaultId: String): String {
@@ -281,17 +317,24 @@ class VaultRepository(
         persistCache()
     }
 
+    /** Legt einen Eintrag im aktiven Tresor an; Anlege-/Änderungszeitpunkt werden gesetzt (Abschnitt 18.1). */
     suspend fun createItem(item: ItemPlaintext) {
         val vaultId = requireActiveVaultId()
         val itemId = UUID.randomUUID().toString()
+        val stamped = stampForCreate(item)
 
         writeWithRotationRetry(vaultId) { currentVk ->
-            val blob = KeyHierarchy.encryptItem(currentVk, vaultId, itemId, item)
+            val blob = KeyHierarchy.encryptItem(currentVk, vaultId, itemId, stamped)
             api.createItem(vaultId, CreateItemRequest(itemId, Base64Codec.encode(blob)))
         }
 
-        _state.value = _state.value.copy(decryptedItems = _state.value.decryptedItems + (itemId to item))
+        _state.value = _state.value.copy(decryptedItems = _state.value.decryptedItems + (itemId to stamped))
         refreshActiveVaultMetadata()
+    }
+
+    private fun stampForCreate(item: ItemPlaintext): ItemPlaintext {
+        val now = System.currentTimeMillis()
+        return item.copy(createdAt = item.createdAt.takeIf { it > 0 } ?: now, updatedAt = now)
     }
 
     /**
@@ -303,16 +346,17 @@ class VaultRepository(
      * `item_already_exists`, gilt der Eintrag bereits als übertragen, kein Fehler.
      */
     suspend fun createItemForVault(vaultId: String, itemId: String, item: ItemPlaintext) {
+        val stamped = stampForCreate(item)
         try {
             writeWithRotationRetry(vaultId) { currentVk ->
-                val blob = KeyHierarchy.encryptItem(currentVk, vaultId, itemId, item)
+                val blob = KeyHierarchy.encryptItem(currentVk, vaultId, itemId, stamped)
                 api.createItem(vaultId, CreateItemRequest(itemId, Base64Codec.encode(blob)))
             }
         } catch (e: ApiException) {
             if (e.code != "item_already_exists") throw e
         }
 
-        _state.value = _state.value.copy(decryptedItems = _state.value.decryptedItems + (itemId to item))
+        _state.value = _state.value.copy(decryptedItems = _state.value.decryptedItems + (itemId to stamped))
         if (_state.value.activeVaultId == vaultId) {
             refreshActiveVaultMetadata()
         } else {
@@ -320,20 +364,32 @@ class VaultRepository(
         }
     }
 
+    /**
+     * Aktualisiert einen Eintrag in seinem Tresor (nicht zwingend dem aktiven — Autofill und
+     * Speichern-Dialog arbeiten über alle Tresore). Der Anlegezeitpunkt bleibt erhalten: aus
+     * [item], sonst aus dem bisherigen Eintrag, sonst vom Server übernommen; `updatedAt` wird neu
+     * gesetzt (Abschnitt 18.1).
+     */
     suspend fun updateItem(itemId: String, item: ItemPlaintext) {
-        val vaultId = requireActiveVaultId()
+        val current = _state.value
+        val vaultId = current.vaultIdOf(itemId) ?: requireActiveVaultId()
+        val now = System.currentTimeMillis()
+        val createdAt = item.createdAt.takeIf { it > 0 }
+            ?: current.timestampsOf(itemId).createdAt.takeIf { it > 0 }
+            ?: now
+        val stamped = item.copy(createdAt = createdAt, updatedAt = now)
 
         writeWithRotationRetry(vaultId) { currentVk ->
-            val blob = KeyHierarchy.encryptItem(currentVk, vaultId, itemId, item)
+            val blob = KeyHierarchy.encryptItem(currentVk, vaultId, itemId, stamped)
             api.updateItem(itemId, UpdateItemRequest(Base64Codec.encode(blob)))
         }
 
-        _state.value = _state.value.copy(decryptedItems = _state.value.decryptedItems + (itemId to item))
-        refreshActiveVaultMetadata()
+        _state.value = _state.value.copy(decryptedItems = _state.value.decryptedItems + (itemId to stamped))
+        refreshVaultMetadata(vaultId)
     }
 
     suspend fun deleteItem(itemId: String) {
-        val vaultId = requireActiveVaultId()
+        val vaultId = _state.value.vaultIdOf(itemId) ?: requireActiveVaultId()
         api.deleteItem(itemId)
         _state.value = _state.value.copy(
             decryptedItems = _state.value.decryptedItems - itemId,

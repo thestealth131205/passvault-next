@@ -71,8 +71,8 @@ class PassVaultCredentialProviderService : CredentialProviderService() {
             when (option) {
                 is BeginGetPasswordOption -> {
                     if (!vaultUnlocked || vaultRepository == null || passwordTarget == null) continue
-                    val candidates = vaultRepository.state.value.decryptedItems.entries
-                        .sortedWith(compareBy({ it.value.title.lowercase() }, { it.value.username.lowercase() }))
+                    // Neueste zuerst (Abschnitt 18.1).
+                    val candidates = vaultRepository.state.value.allItemsNewestFirst
                     for ((itemId, item) in candidates) {
                         // Nur Logins anbieten (Abschnitt 7.1) — keine Pins/Notizen/Passkey-Notizen.
                         if (!item.resolvedCategory.isAutofillCandidate || item.password.isEmpty()) {

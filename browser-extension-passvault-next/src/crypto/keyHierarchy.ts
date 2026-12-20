@@ -6,6 +6,7 @@ import {
     aadVaultKey,
     HKDF_INFO_AUTH_KEY_V1,
     HKDF_INFO_WRAP_KEY_V1,
+    isValidItemTimestamp,
     KDF_VERSION_1,
     KEY_LENGTH,
     USER_SALT_LENGTH,
@@ -193,7 +194,11 @@ export async function decryptItem(
     envelope: Uint8Array,
 ): Promise<ItemPlaintext> {
     const plaintext = await decryptEnvelope(vk, envelope, aadItem(vaultId, itemId))
-    return JSON.parse(bytesToUtf8(plaintext)) as ItemPlaintext
+    const item = JSON.parse(bytesToUtf8(plaintext)) as ItemPlaintext
+    // Zeitstempel (Abschnitt 18.1) nur gültig übernehmen — Android schreibt für „unbekannt" 0.
+    if (!isValidItemTimestamp(item.createdAt)) delete item.createdAt
+    if (!isValidItemTimestamp(item.updatedAt)) delete item.updatedAt
+    return item
 }
 
 /** Verschlüsselt einen Dateianhang (Abschnitt 7) als JSON-Klartext mit `vk`. */

@@ -200,7 +200,7 @@ export async function decryptItem(
  * Normalisierung würden Suche/Editor an `undefined` scheitern. Unbekannte Felder bleiben erhalten.
  */
 function normalizeItemPlaintext(raw: Partial<ItemPlaintext>): ItemPlaintext {
-    return {
+    const normalized: ItemPlaintext = {
         ...raw,
         schemaVersion: raw.schemaVersion ?? ITEM_SCHEMA_VERSION,
         title: raw.title ?? '',
@@ -211,6 +211,20 @@ function normalizeItemPlaintext(raw: Partial<ItemPlaintext>): ItemPlaintext {
         totpSecret: raw.totpSecret ?? '',
         customFields: Array.isArray(raw.customFields) ? raw.customFields : [],
     }
+    // Zeitstempel (Abschnitt 18.1) nur übernehmen, wenn sie gültig sind — Android schreibt für
+    // „unbekannt" 0, ältere Einträge haben gar keinen Wert.
+    if (!isValidItemTimestamp(normalized.createdAt)) {
+        delete normalized.createdAt
+    }
+    if (!isValidItemTimestamp(normalized.updatedAt)) {
+        delete normalized.updatedAt
+    }
+    return normalized
+}
+
+/** Gültiger Eintrags-Zeitstempel (Abschnitt 18.1): endliche, positive Unix-Zeit in Millisekunden. */
+export function isValidItemTimestamp(value: unknown): value is number {
+    return typeof value === 'number' && Number.isFinite(value) && value > 0
 }
 
 /** Verschlüsselt einen Dateianhang (Abschnitt 7) als JSON-Klartext mit `vk`. */

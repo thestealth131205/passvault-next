@@ -53,6 +53,7 @@ import de.letheapp.passvaultnext.crypto.ItemCustomField
 import de.letheapp.passvaultnext.crypto.ItemPlaintext
 import de.letheapp.passvaultnext.crypto.PasswordGenerator
 import de.letheapp.passvaultnext.data.DecryptedAttachment
+import de.letheapp.passvaultnext.data.ItemTimestamps
 import de.letheapp.passvaultnext.ui.ui
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -76,6 +77,8 @@ import java.util.Locale
 fun ItemEditorScreen(
     existingItemId: String?,
     existingItem: ItemPlaintext?,
+    /** Anlege-/Änderungszeitpunkt eines bestehenden Eintrags (Abschnitt 18.1), `null` bei Neuanlagen. */
+    timestamps: ItemTimestamps?,
     /** Kategorie für Neuanlagen (Auswahl aus dem Plus-Menü). */
     initialCategory: ItemCategory?,
     attachments: List<AttachmentMetaDto>,
@@ -190,6 +193,15 @@ fun ItemEditorScreen(
                         leadingIcon = { Icon(option.ui.icon, contentDescription = null) },
                     )
                 }
+            }
+            if (timestamps != null) {
+                Text(
+                    text = "Angelegt: ${formatItemTimestamp(timestamps.createdAt)}\n" +
+                        "Zuletzt geändert: ${formatItemTimestamp(timestamps.updatedAt)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
             }
             OutlinedTextField(
                 value = title,
@@ -313,6 +325,8 @@ fun ItemEditorScreen(
                                     notes = notes,
                                     totpSecret = totpSecret,
                                     customFields = customFields.toList(),
+                                    // Anlegezeitpunkt mitschreiben; `updatedAt` setzt VaultRepository (Abschnitt 18.1).
+                                    createdAt = existingItem?.createdAt ?: 0L,
                                 ),
                             )
                         } catch (e: Exception) {
@@ -546,3 +560,14 @@ private fun formatAttachmentSize(bytes: Long): String {
     val mib = kib / 1024.0
     return String.format(Locale.GERMANY, "%.1f MiB", mib)
 }
+
+private val itemTimestampFormat: java.time.format.DateTimeFormatter =
+    java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy, HH:mm", Locale.GERMANY)
+
+/** `20.12.2026, 03:49` in der Zeitzone des Geräts — oder „unbekannt" für 0 (Abschnitt 18.1). */
+internal fun formatItemTimestamp(millis: Long): String =
+    if (millis <= 0) {
+        "unbekannt"
+    } else {
+        java.time.Instant.ofEpochMilli(millis).atZone(java.time.ZoneId.systemDefault()).format(itemTimestampFormat)
+    }

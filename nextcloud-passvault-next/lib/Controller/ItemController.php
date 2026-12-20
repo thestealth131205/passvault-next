@@ -39,6 +39,9 @@ use Psr\Log\LoggerInterface;
 #[NoAdminRequired]
 #[NoCSRFRequired]
 class ItemController extends Controller {
+    /** Obergrenze für `batchDestroy()` pro Aufruf; Clients teilen größere Mengen auf. */
+    public const BATCH_DELETE_MAX_ITEMS = 1000;
+
     public function __construct(
         IRequest $request,
         private IUserSession $userSession,
@@ -246,6 +249,62 @@ class ItemController extends Controller {
         $this->itemMapper->delete($item);
 
         return new JSONResponse(['deleted' => true]);
+    }
+
+    /**
+     * Sammel-Löschen (Abschnitt 18.2): löscht mehrere Einträge samt Anhängen in einer
+     * Transaktion. Gelöscht werden nur Einträge aus Tresoren des angemeldeten Nutzers; fremde
+     * oder unbekannte IDs werden nicht verraten, sondern landen in `notFound`.
+     *
+     * Erwarteter Request-Body: {"itemIds": ["<itemId>", …]} mit höchstens
+     * `BATCH_DELETE_MAX_ITEMS` Einträgen. Antwort: {"deleted": [...], "notFound": [...]}.
+     */
+    public function batchDestroy(array $itemIds = []): JSONResponse {
+        $userId = $this->requireUserId();
+
+        if ($itemIds === []) {
+            return new JSONResponse(['error' => 'invalid_request', 'message' => 'itemIds fehlt oder ist leer'], Http::STATUS_BAD_REQUEST);
+        }
+        if (\count($itemIds) > self::BATCH_DELETE_MAX_ITEMS) {
+            return new JSONResponse(
+                ['error' => 'invalid_request', 'message' => 'Höchstens ' . self::BATCH_DELETE_MAX_ITEMS . ' Einträge pro Aufruf'],
+                Http::STATUS_BAD_REQUEST
+            );
+        }
+
+        $requested = [];
+        foreach ($itemIds as $itemId) {
+            if (!\is_string($itemId) || $itemId === '' || \strlen($itemId) > 64) {
+                return new JSONResponse(['error' => 'invalid_request', 'message' => 'Ungültige itemId'], Http::STATUS_BAD_REQUEST);
+            }
+            $requested[$itemId] = true;
+        }
+        $requested = array_keys($requested);
+
+        $owned = [];
+        foreach (array_chunk($requested, ItemMapper::IN_CHUNK_SIZE) as $chunk) {
+            foreach ($this->itemMapper->findByItemIdsForUser($userId, $chunk) as $item) {
+                $owned[] = $item->getItemId();
+            }
+        }
+
+        $this->db->beginTransaction();
+        try {
+            foreach (array_chunk($owned, ItemMapper::IN_CHUNK_SIZE) as $chunk) {
+                $this->attachmentMapper->deleteByItemIds($chunk);
+                $this->itemMapper->deleteByItemIds($chunk);
+            }
+            $this->db->commit();
+        } catch (\Throwable $e) {
+            $this->db->rollBack();
+            $this->logger->error('PassVault-Sammel-Löschen fehlgeschlagen', ['exception' => $e, 'app' => Application::APP_ID]);
+            return new JSONResponse(['error' => 'delete_failed'], Http::STATUS_INTERNAL_SERVER_ERROR);
+        }
+
+        return new JSONResponse([
+            'deleted' => $owned,
+            'notFound' => array_values(array_diff($requested, $owned)),
+        ]);
     }
 
     private function findOwnedVault(string $vaultId, string $userId): ?Vault {

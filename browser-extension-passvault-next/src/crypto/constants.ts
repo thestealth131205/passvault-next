@@ -119,6 +119,33 @@ export interface ItemPlaintext {
     notes: string
     totpSecret: string
     customFields: ItemCustomField[]
+    /**
+     * Abschnitt 7/18.1 — Anlege- und letzter Änderungszeitpunkt als Unix-Zeit in Millisekunden,
+     * verschlüsselt im Eintrag. Fehlen sie (ältere Einträge), gelten die Server-Zeitstempel.
+     * Beim Aktualisieren `createdAt` immer unverändert mitschreiben.
+     */
+    createdAt?: number
+    updatedAt?: number
+}
+
+/** Gültiger Eintrags-Zeitstempel (Abschnitt 18.1): endliche, positive Unix-Zeit in Millisekunden. */
+export function isValidItemTimestamp(value: unknown): value is number {
+    return typeof value === 'number' && Number.isFinite(value) && value > 0
+}
+
+/**
+ * Anlege-/Änderungszeitpunkt in Millisekunden (Abschnitt 18.1): verschlüsselte Werte im Eintrag
+ * haben Vorrang, sonst gelten die Server-Zeitstempel (Sekunden), sonst 0.
+ */
+export function resolveItemTimestamps(
+    item: ItemPlaintext,
+    dto?: { createdAt: number; updatedAt: number },
+): { createdAt: number; updatedAt: number } {
+    const serverCreated = dto && dto.createdAt > 0 ? dto.createdAt * 1000 : 0
+    const serverUpdated = dto && dto.updatedAt > 0 ? dto.updatedAt * 1000 : 0
+    const createdAt = isValidItemTimestamp(item.createdAt) ? item.createdAt : serverCreated
+    const updatedAt = isValidItemTimestamp(item.updatedAt) ? item.updatedAt : (serverUpdated || createdAt)
+    return { createdAt, updatedAt: Math.max(updatedAt, createdAt) }
 }
 
 /** Erzeugt ein leeres, aber vollständiges Klartext-Objekt für einen neuen Tresor-Eintrag. */

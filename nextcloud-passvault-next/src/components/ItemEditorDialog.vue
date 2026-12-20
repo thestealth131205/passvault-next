@@ -2,6 +2,10 @@
     <NcModal :can-close="!saving" size="normal" @close="emit('close')">
         <div class="passvault-editor">
             <h3>{{ heading }}</h3>
+            <p v-if="timestamps" class="passvault-editor__timestamps">
+                Angelegt: {{ formatItemTimestamp(timestamps.createdAt) }} ·
+                Zuletzt geändert: {{ formatItemTimestamp(timestamps.updatedAt) }}
+            </p>
 
             <div class="passvault-editor__categories" role="radiogroup" aria-label="Kategorie">
                 <NcButton
@@ -138,6 +142,8 @@ import type { ItemCategory, ItemPlaintext } from '../crypto/constants'
 import { CATEGORY_META } from './categoryMeta'
 import { generatePassword } from '../crypto/passwordGenerator'
 import { useVaultStore } from '../stores/vault'
+import type { ItemTimestamps } from '../items/timestamps'
+import { formatItemTimestamp } from '../items/timestamps'
 
 const props = defineProps<{
     initial: ItemPlaintext | null
@@ -145,6 +151,8 @@ const props = defineProps<{
     itemId?: string | null
     /** Kategorie für neue Einträge (Auswahl aus dem Plus-Menü). */
     category?: ItemCategory
+    /** Anlege-/Änderungszeitpunkt eines bestehenden Eintrags (Abschnitt 18.1). */
+    timestamps?: ItemTimestamps | null
 }>()
 
 const emit = defineEmits<{
@@ -295,6 +303,12 @@ function onSave(): void {
 <style scoped>
 .passvault-editor {
     padding: 24px;
+}
+
+.passvault-editor__timestamps {
+    margin: -4px 0 0;
+    color: var(--color-text-maxcontrast);
+    font-size: 0.9em;
 }
 
 .passvault-editor__categories {

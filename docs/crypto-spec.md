@@ -219,9 +219,14 @@ Klartext-Struktur eines Tresor-Eintrags (vor Verschlüsselung, UTF-8-JSON):
   "url": "https://example.com/login",
   "notes": "…",
   "totpSecret": "…",
-  "customFields": [ { "label": "…", "value": "…", "sensitive": true } ]
+  "customFields": [ { "label": "…", "value": "…", "sensitive": true } ],
+  "createdAt": 1797732540000,
+  "updatedAt": 1797732540000
 }
 ```
+
+`createdAt`/`updatedAt` (Unix-Zeit in Millisekunden, optional) sind Anlege- und letzter
+Änderungszeitpunkt des Eintrags, Einzelheiten in Abschnitt 18.1.
 
 Dieses JSON wird als Ganzes mit `VK` verschlüsselt — es gibt keine feldweise Verschlüsselung in
 v1. Serverseitig unverschlüsselt bleiben ausschließlich: `item_id`, `vault_id`, `created_at`,
@@ -754,3 +759,69 @@ Implementierungen: `android-passvault-next/.../matching/DomainMatcher.kt` und
    `com.paypal.fake`) bekäme PayPal-Zugangsdaten **angeboten**. Ausgefüllt wird erst, wenn der
    Nutzer den Vorschlag auswählt; der Vorschlag zeigt Titel und Benutzername des Eintrags.
 
+
+## 18. Zeitstempel, Sammel-Löschen und Dubletten
+
+### 18.1 Anlege- und Änderungszeitpunkt
+
+- Jeder Eintrag trägt im verschlüsselten Klartext-JSON (Abschnitt 7) `createdAt` und `updatedAt`
+  als Unix-Zeit in **Millisekunden**. Sie liegen bewusst *im* Blob: Sie sind per GCM
+  authentifiziert, überstehen eine VK-Rotation unverändert und lassen sich vom Server nicht
+  umsortieren.
+- **Setzen** (in allen drei Clients zentral im Repository/Store, nicht in der UI):
+  - Neuer Eintrag (Editor, Speichern-Dialog, Credential Manager, CSV-Import): `createdAt` =
+    `updatedAt` = jetzt. Bringt der Eintrag bereits ein gültiges `createdAt` mit, bleibt es.
+  - Änderung: `createdAt` bleibt erhalten — fehlt es im Eintrag, wird der Server-Zeitstempel
+    `created_at` übernommen und ab dann verschlüsselt mitgeführt; `updatedAt` = jetzt.
+  - VK-Rotation (Abschnitt 8) ändert keinen Klartext und damit keinen Zeitstempel. Der Server
+    lässt dabei auch die Spalten `updated_at` von Einträgen und Anhängen unverändert.
+- **Lesen:** Gültig ist nur eine endliche Zahl > 0. Fehlt der Wert oder ist er ungültig (Android
+  schreibt `0` für „unbekannt"), gelten die Server-Spalten `created_at`/`updated_at` (Sekunden,
+  × 1000). Ein `updatedAt` vor `createdAt` wird auf `createdAt` angehoben.
+- **Sortierung:** Eintragslisten und alle Vorschläge (Android-Autofill, Credential Manager,
+  Browser-Erweiterung) sind nach `updatedAt` absteigend sortiert — neu → alt, bei Gleichstand
+  nach Titel. Beim Speichern über „In PassVault speichern?" wird bei mehreren Treffern der
+  neueste aktualisiert.
+- **Erhalt beim Schreiben:** wie bei `category` (7.1) — kein Client verwirft die Felder.
+
+### 18.2 Sammel-Löschen
+
+`POST /api/v1/items/batch-delete` mit `{"itemIds": ["…", …]}` löscht bis zu 1000 Einträge samt
+Anhängen in einer Transaktion. Gelöscht werden nur Einträge aus Tresoren des angemeldeten
+Nutzers; fremde oder unbekannte IDs werden nicht verraten, sondern in `notFound` zurückgegeben
+(Antwort: `{"deleted": [...], "notFound": [...]}`). Clients teilen größere Mengen auf mehrere
+Aufrufe auf. Der Server erfährt dadurch nichts über Inhalte — er kennt ohnehin alle `item_id`s.
+
+Im Nextcloud-Frontend schaltet „Auswählen" die Eintragsliste in einen Auswahl-Modus (Checkbox je
+Eintrag, „Alle angezeigten auswählen" für die aktuelle Suche/Kategorie). Gelöscht wird erst nach
+einer Bestätigung mit Anzahl; auch das Löschen eines einzelnen Eintrags fragt jetzt nach.
+
+### 18.3 Dubletten-Erkennung
+
+Rein clientseitig über die entschlüsselten Einträge **aller** Tresore (Nextcloud-Frontend,
+„Doppelte Einträge"). Unabhängig davon, woher ein Eintrag stammt (CSV-Import, Android-App,
+Browser-Erweiterung, Web-Oberfläche). Zwei Einträge sind doppelt, wenn ihr Schlüssel gleich ist:
+
+| Kategorie | Schlüssel |
+|---|---|
+| Apps und Webseiten | Seite + Benutzername (ohne Leerzeichen am Rand, ohne Groß-/Kleinschreibung) |
+| Passkey-Notizen | wie oben, aber nur untereinander |
+| Pins und Notizen | Titel + identischer Inhalt (PIN/Passwort, Text, TOTP, Zusatzfelder) |
+
+„Seite" ist die Basis-Domain nach Abschnitt 17.2; bei App-Einträgen die aus dem Paketnamen
+abgeleitete Domain (17.3.2), sonst `app:<paket>`; ohne URL der Titel, wenn er wie eine Domain
+aussieht. So landen z. B. ein in der Android-App über „In PassVault speichern?" angelegter Login
+(`androidapp://de.dhl.paket`) und der importierte Webseiten-Login (`https://www.dhl.de/…`) mit
+gleichem Benutzernamen in derselben Gruppe. Die Store-Einschränkung aus 17.3.3 gilt hier nicht:
+Die Erkennung schlägt nur vor, gelöscht wird ausschließlich nach Auswahl und Bestätigung. Lässt
+sich keine Seite bestimmen, zählen Titel und Benutzername.
+
+Jede Gruppe zeigt den neuesten Eintrag zuerst (18.1) und je Eintrag Tresor, Anlege- und
+Änderungszeitpunkt sowie, ob das Passwort mit dem des neuesten übereinstimmt (das Passwort selbst
+wird nicht angezeigt). „Ältere Dubletten auswählen" markiert alle Einträge außer dem jeweils
+neuesten; der Bestätigungsdialog warnt, falls bei einer Gruppe alle Einträge ausgewählt sind.
+
+**Vermeiden neuer Dubletten:** Der Speichern-Dialog in Android (Autofill) und in der
+Browser-Erweiterung legt keinen zweiten Eintrag an, wenn es für die Seite/App (Abschnitt 17)
+schon einen Login mit demselben Benutzernamen gibt: Bei gleichem Passwort passiert nichts, sonst
+wird das Passwort des neuesten passenden Eintrags aktualisiert.

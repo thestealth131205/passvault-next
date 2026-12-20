@@ -68,6 +68,14 @@ data class ItemPlaintext(
     val notes: String,
     val totpSecret: String,
     val customFields: List<ItemCustomField> = emptyList(),
+    /**
+     * Abschnitt 7/18.1 — Anlege- und letzter Änderungszeitpunkt als Unix-Zeit in Millisekunden,
+     * verschlüsselt im Eintrag. `0` = unbekannt (Einträge aus der Zeit davor); dann gelten die
+     * Server-Zeitstempel, siehe [de.letheapp.passvaultnext.data.VaultState.timestampsOf].
+     * Gesetzt werden sie ausschließlich in [de.letheapp.passvaultnext.data.VaultRepository].
+     */
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
 ) {
     /**
      * Gültiges `category`-Feld gewinnt, sonst `androidapp://…` bzw. Googles `android://…@paket`
