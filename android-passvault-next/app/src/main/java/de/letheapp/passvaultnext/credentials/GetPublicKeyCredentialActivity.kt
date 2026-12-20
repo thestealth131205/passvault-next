@@ -121,7 +121,7 @@ class GetPublicKeyCredentialActivity : FragmentActivity() {
 
                     val responseJson = buildAssertionResponseJson(
                         credentialId = assertion.credentialId,
-                        clientDataJson = clientDataJson,
+                        clientDataJson = if (WebAuthnOriginValidator.browserSuppliesClientData(caller, browserClientDataHash)) null else clientDataJson,
                         authenticatorData = assertion.authenticatorData,
                         signature = assertion.signature,
                         userHandle = assertion.userHandle,
@@ -149,16 +149,20 @@ class GetPublicKeyCredentialActivity : FragmentActivity() {
             "Die App ${caller.packageName} ist nicht mit $rpId verknüpft (Digital Asset Links fehlen oder sind nicht erreichbar) — abgebrochen."
     }
 
+    /**
+     * `clientDataJSON` ist `null`, wenn der Browser sein eigenes verwendet
+     * ([WebAuthnOriginValidator.browserSuppliesClientData]) — dann setzt er es selbst ein.
+     */
     private fun buildAssertionResponseJson(
         credentialId: ByteArray,
-        clientDataJson: ByteArray,
+        clientDataJson: ByteArray?,
         authenticatorData: ByteArray,
         signature: ByteArray,
         userHandle: ByteArray,
     ): String {
         val encodedId = base64Url(credentialId)
         val response = JSONObject().apply {
-            put("clientDataJSON", base64Url(clientDataJson))
+            if (clientDataJson != null) put("clientDataJSON", base64Url(clientDataJson))
             put("authenticatorData", base64Url(authenticatorData))
             put("signature", base64Url(signature))
             put("userHandle", base64Url(userHandle))

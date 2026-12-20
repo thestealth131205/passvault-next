@@ -83,7 +83,7 @@ class CreatePublicKeyCredentialActivity : FragmentActivity() {
                 fail(originMismatchMessage(caller, options.rp.id))
                 return@launch
             }
-            authenticateAndCreate(biometricUnlockManager, options, caller)
+            authenticateAndCreate(biometricUnlockManager, options, caller, callingRequest.clientDataHash)
         }
     }
 
@@ -91,6 +91,7 @@ class CreatePublicKeyCredentialActivity : FragmentActivity() {
         biometricUnlockManager: BiometricUnlockManager,
         options: PublicKeyCredentialCreationOptions,
         caller: PasskeyCaller,
+        browserClientDataHash: ByteArray?,
     ) {
         val passkeyRepository = PassVaultApplication.from(this).passkeyRepository
         if (passkeyRepository == null) {
@@ -114,14 +115,20 @@ class CreatePublicKeyCredentialActivity : FragmentActivity() {
                         userDisplayName = options.user.displayName,
                     )
 
-                    // Bei Browsern ersetzt der Browser `clientDataJSON` durch sein eigenes (dessen
-                    // Hash er im Request mitschickt); die Attestation „none" signiert nichts
-                    // darüber, daher genügt hier das selbst gebaute Objekt.
-                    val clientDataJson = WebAuthnOriginValidator.buildClientDataJson(
-                        type = "webauthn.create",
-                        challenge = options.challenge,
-                        caller = caller,
-                    )
+                    // Schickt der Browser den Hash seines eigenen `clientDataJSON` mit, setzt er
+                    // es selbst in die Antwort ein — dann wird hier keins mitgeliefert (wie in
+                    // Googles Referenz, siehe [WebAuthnOriginValidator.browserSuppliesClientData]).
+                    // Sonst (native Apps) das selbst gebaute Objekt; die Attestation „none"
+                    // signiert ohnehin nichts darüber.
+                    val clientDataJson = if (WebAuthnOriginValidator.browserSuppliesClientData(caller, browserClientDataHash)) {
+                        null
+                    } else {
+                        WebAuthnOriginValidator.buildClientDataJson(
+                            type = "webauthn.create",
+                            challenge = options.challenge,
+                            caller = caller,
+                        )
+                    }
 
                     val responseJson = buildRegistrationResponseJson(
                         credentialId = registration.credentialId,
@@ -151,10 +158,10 @@ class CreatePublicKeyCredentialActivity : FragmentActivity() {
             "Die App ${caller.packageName} ist nicht mit $rpId verknüpft (Digital Asset Links fehlen oder sind nicht erreichbar) — abgebrochen."
     }
 
-    private fun buildRegistrationResponseJson(credentialId: ByteArray, clientDataJson: ByteArray, attestationObject: ByteArray): String {
+    private fun buildRegistrationResponseJson(credentialId: ByteArray, clientDataJson: ByteArray?, attestationObject: ByteArray): String {
         val encodedId = base64Url(credentialId)
         val response = JSONObject().apply {
-            put("clientDataJSON", base64Url(clientDataJson))
+            if (clientDataJson != null) put("clientDataJSON", base64Url(clientDataJson))
             put("attestationObject", base64Url(attestationObject))
             put("transports", JSONArray(listOf("internal")))
         }

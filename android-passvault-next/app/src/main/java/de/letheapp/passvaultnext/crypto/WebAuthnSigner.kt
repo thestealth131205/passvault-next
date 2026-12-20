@@ -158,6 +158,21 @@ object WebAuthnSigner {
         }
     }
 
+    /**
+     * Prüft eine eben erzeugte Signatur gegen den gespeicherten öffentlichen Schlüssel — genau so,
+     * wie die Webseite sie prüfen wird. Fängt ein nicht zusammenpassendes Schlüsselpaar ab, bevor
+     * eine Antwort den Browser erreicht, die die Webseite nur mit „Anmeldung fehlgeschlagen" quittiert.
+     */
+    fun verify(publicKey: PublicKey, authenticatorData: ByteArray, clientDataHash: ByteArray, signature: ByteArray): Boolean = try {
+        val verifier = Signature.getInstance("SHA256withECDSA")
+        verifier.initVerify(publicKey)
+        verifier.update(authenticatorData)
+        verifier.update(clientDataHash)
+        verifier.verify(signature)
+    } catch (e: Exception) {
+        false
+    }
+
     /** `sign_count` muss bei jeder Signatur strikt monoton steigen (Abschnitt 12.4.2). */
     fun incrementSignCount(current: Long): Long = (current + 1).coerceAtLeast(0)
 

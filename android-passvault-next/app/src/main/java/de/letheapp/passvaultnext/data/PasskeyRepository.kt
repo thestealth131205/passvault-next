@@ -428,6 +428,12 @@ class PasskeyRepository(context: Context, private val api: PassVaultApi) {
                 signCount = newSignCount,
             )
             val signature = WebAuthnSigner.sign(privateKey, authenticatorData, clientDataHash)
+            secretPayload.publicKeySpkiB64?.let { spkiB64 ->
+                val publicKey = WebAuthnSigner.decodePublicKey(Base64Codec.decodeLenient(spkiB64))
+                check(WebAuthnSigner.verify(publicKey, authenticatorData, clientDataHash, signature)) {
+                    "Die Passkey-Signatur passt nicht zum gespeicherten öffentlichen Schlüssel."
+                }
+            }
 
             val updatedSecretPayload = secretPayload.copy(signCount = newSignCount)
             blob = reEncryptSecretPayload(mek, blob, updatedSecretPayload)
