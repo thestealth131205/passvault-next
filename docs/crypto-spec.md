@@ -481,6 +481,13 @@ oder `rp_id` untergeschoben werden kann:
 AAD = UTF8("passkey-secret:v1|" + version + "|" + credential_id_b64u + "|" + rp_id)
 ```
 
+**12.3.5 Kodierung der `*_b64`-Felder.** `salt_b64`, `nonce_b64`, `ciphertext_b64` und
+`wrap_salt_b64` (Vault-Header, `wrapped_dek`, `encrypted_secret`) werden als base64url nach
+RFC 4648 §5 **ohne Padding** geschrieben. Leser müssen zusätzlich Standard-Base64 (mit/ohne
+Padding) akzeptieren und dürfen dabei keine Zeichen stillschweigend überspringen — ein lückenhaft
+dekodierter Wert (z. B. 23- statt 24-Byte-Nonce) muss als Fehler enden. Die Felder des
+`SecretPayload` (`private_key_pkcs8_b64`, `public_key_spki_b64`) bleiben Standard-Base64.
+
 ### 12.4 Synchronisation, Konflikte & Recovery
 
 **12.4.1 Sync-Ablauf:**

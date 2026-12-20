@@ -207,9 +207,9 @@ class PasskeyRepository(context: Context, private val api: PassVaultApi) {
                 kdfMemoryKib = Constants.PASSKEY_KDF_M,
                 kdfIterations = Constants.PASSKEY_KDF_T,
                 kdfParallelism = Constants.PASSKEY_KDF_P,
-                kdfSaltB64 = Base64Codec.encode(salt),
-                verifierNonceB64 = Base64Codec.encode(verifier.nonce),
-                verifierCiphertextB64 = Base64Codec.encode(verifier.ciphertextAndTag),
+                kdfSaltB64 = Base64Codec.encodeUrl(salt),
+                verifierNonceB64 = Base64Codec.encodeUrl(verifier.nonce),
+                verifierCiphertextB64 = Base64Codec.encodeUrl(verifier.ciphertextAndTag),
             )
             val response = api.putPasskeyHeader(request)
 
@@ -241,10 +241,10 @@ class PasskeyRepository(context: Context, private val api: PassVaultApi) {
      * Aufrufer **muss** den Rückgabewert nach Gebrauch mit [SecureBytes.wipe] löschen.
      */
     private fun unlockMek(header: PasskeyVaultHeader, password: CharArray): ByteArray {
-        val salt = Base64Codec.decode(header.kdf.saltB64)
+        val salt = Base64Codec.decodeLenient(header.kdf.saltB64)
         val mek = PasskeyKdf.deriveMek(password, salt, header.kdf.memoryKib, header.kdf.iterations, header.kdf.parallelism)
-        val nonce = Base64Codec.decode(header.keyVerifier.nonceB64)
-        val ciphertext = Base64Codec.decode(header.keyVerifier.ciphertextB64)
+        val nonce = Base64Codec.decodeLenient(header.keyVerifier.nonceB64)
+        val ciphertext = Base64Codec.decodeLenient(header.keyVerifier.ciphertextB64)
         try {
             val plaintext = XChaCha20Poly1305.decrypt(mek, nonce, ciphertext)
             if (!plaintext.contentEquals(Constants.PASSKEY_KEY_VERIFIER_PLAINTEXT)) {
@@ -356,13 +356,13 @@ class PasskeyRepository(context: Context, private val api: PassVaultApi) {
                 updatedAt = now,
                 syncMeta = PasskeySyncMeta(revision = 1, deviceId = deviceId()),
                 wrappedDek = WrappedDek(
-                    wrapSaltB64 = Base64Codec.encode(wrapSalt),
-                    nonceB64 = Base64Codec.encode(wrappedDekCiphertext.nonce),
-                    ciphertextB64 = Base64Codec.encode(wrappedDekCiphertext.ciphertextAndTag),
+                    wrapSaltB64 = Base64Codec.encodeUrl(wrapSalt),
+                    nonceB64 = Base64Codec.encodeUrl(wrappedDekCiphertext.nonce),
+                    ciphertextB64 = Base64Codec.encodeUrl(wrappedDekCiphertext.ciphertextAndTag),
                 ),
                 encryptedSecret = EncryptedSecret(
-                    nonceB64 = Base64Codec.encode(encryptedSecretCiphertext.nonce),
-                    ciphertextB64 = Base64Codec.encode(encryptedSecretCiphertext.ciphertextAndTag),
+                    nonceB64 = Base64Codec.encodeUrl(encryptedSecretCiphertext.nonce),
+                    ciphertextB64 = Base64Codec.encodeUrl(encryptedSecretCiphertext.ciphertextAndTag),
                 ),
             )
 
@@ -418,7 +418,7 @@ class PasskeyRepository(context: Context, private val api: PassVaultApi) {
             require(!blob.syncMeta.deleted) { "Credential wurde gelöscht." }
 
             val secretPayload = decryptSecretPayload(mek, blob)
-            val privateKey = WebAuthnSigner.decodePrivateKey(Base64Codec.decode(secretPayload.privateKeyPkcs8B64))
+            val privateKey = WebAuthnSigner.decodePrivateKey(Base64Codec.decodeLenient(secretPayload.privateKeyPkcs8B64))
 
             val newSignCount = WebAuthnSigner.incrementSignCount(secretPayload.signCount)
             val authenticatorData = WebAuthnSigner.buildAuthenticatorData(
@@ -450,13 +450,13 @@ class PasskeyRepository(context: Context, private val api: PassVaultApi) {
     }
 
     private fun decryptSecretPayload(mek: ByteArray, blob: PasskeyCredentialBlob): SecretPayload {
-        val wrapSalt = Base64Codec.decode(blob.wrappedDek.wrapSaltB64)
+        val wrapSalt = Base64Codec.decodeLenient(blob.wrappedDek.wrapSaltB64)
         val kek = PasskeyKdf.deriveKek(mek, wrapSalt)
         val dek = try {
             XChaCha20Poly1305.decrypt(
                 kek,
-                Base64Codec.decode(blob.wrappedDek.nonceB64),
-                Base64Codec.decode(blob.wrappedDek.ciphertextB64),
+                Base64Codec.decodeLenient(blob.wrappedDek.nonceB64),
+                Base64Codec.decodeLenient(blob.wrappedDek.ciphertextB64),
             )
         } finally {
             SecureBytes.wipe(kek)
@@ -466,8 +466,8 @@ class PasskeyRepository(context: Context, private val api: PassVaultApi) {
         val secretPlaintext = try {
             XChaCha20Poly1305.decrypt(
                 dek,
-                Base64Codec.decode(blob.encryptedSecret.nonceB64),
-                Base64Codec.decode(blob.encryptedSecret.ciphertextB64),
+                Base64Codec.decodeLenient(blob.encryptedSecret.nonceB64),
+                Base64Codec.decodeLenient(blob.encryptedSecret.ciphertextB64),
                 aad,
             )
         } finally {
@@ -483,13 +483,13 @@ class PasskeyRepository(context: Context, private val api: PassVaultApi) {
 
     /** Verschlüsselt ein aktualisiertes `SecretPayload` (z. B. nach `sign_count`-Erhöhung) mit frischem `DEK`-Re-Wrap. */
     private fun reEncryptSecretPayload(mek: ByteArray, blob: PasskeyCredentialBlob, payload: SecretPayload): PasskeyCredentialBlob {
-        val oldWrapSalt = Base64Codec.decode(blob.wrappedDek.wrapSaltB64)
+        val oldWrapSalt = Base64Codec.decodeLenient(blob.wrappedDek.wrapSaltB64)
         val oldKek = PasskeyKdf.deriveKek(mek, oldWrapSalt)
         val dek = try {
             XChaCha20Poly1305.decrypt(
                 oldKek,
-                Base64Codec.decode(blob.wrappedDek.nonceB64),
-                Base64Codec.decode(blob.wrappedDek.ciphertextB64),
+                Base64Codec.decodeLenient(blob.wrappedDek.nonceB64),
+                Base64Codec.decodeLenient(blob.wrappedDek.ciphertextB64),
             )
         } finally {
             SecureBytes.wipe(oldKek)
@@ -502,8 +502,8 @@ class PasskeyRepository(context: Context, private val api: PassVaultApi) {
             SecureBytes.wipe(plaintext)
             return blob.copy(
                 encryptedSecret = EncryptedSecret(
-                    nonceB64 = Base64Codec.encode(encrypted.nonce),
-                    ciphertextB64 = Base64Codec.encode(encrypted.ciphertextAndTag),
+                    nonceB64 = Base64Codec.encodeUrl(encrypted.nonce),
+                    ciphertextB64 = Base64Codec.encodeUrl(encrypted.ciphertextAndTag),
                 ),
             )
         } finally {
