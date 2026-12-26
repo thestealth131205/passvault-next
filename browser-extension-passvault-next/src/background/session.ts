@@ -533,6 +533,11 @@ export class Session {
         return this.passkeysOrThrow().listCredentialsForRp(rpId)
     }
 
+    /** Für die Passkeys-Verwaltungsansicht im Popup — alle echten Passkeys dieses Kontos, neueste zuerst. */
+    listAllPasskeys(): PasskeyMetadataForRp[] {
+        return this.passkeysOrThrow().listAllCredentials()
+    }
+
     async createPasskey(
         rpId: string,
         userHandleB64u: string,

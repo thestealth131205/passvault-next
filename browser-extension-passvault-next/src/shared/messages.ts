@@ -1,5 +1,6 @@
 import type { ItemPlaintext } from '@/crypto/constants'
 import type { AttachmentMetaDto } from '@/api/types'
+import type { PasskeyMetadataForRp } from '@/background/passkeySession'
 
 /**
  * `chrome.runtime`-Messaging-Vertrag zwischen Popup, Options-Seite, Content-Scripts und dem
@@ -55,6 +56,7 @@ export type BackgroundRequest =
     | { type: 'UPLOAD_ATTACHMENT'; itemId: string; fileName: string; mimeType: string; dataBase64: string }
     | { type: 'DOWNLOAD_ATTACHMENT'; attachmentId: string; itemId: string }
     | { type: 'DELETE_ATTACHMENT'; attachmentId: string; itemId: string }
+    | { type: 'PASSKEY_LIST_ALL' }
     | { type: 'PASSKEY_LIST_FOR_RP'; rpId: string }
     | { type: 'PASSKEY_CREATE'; rpId: string; userHandleB64u: string; userName: string; userDisplayName: string; excludeCredentialIds: string[] }
     | { type: 'PASSKEY_SIGN'; credentialIdB64u: string; clientDataHashB64u: string }
@@ -98,5 +100,5 @@ export interface DownloadedAttachment {
     dataBase64: string
 }
 
-export type { AttachmentMetaDto }
+export type { AttachmentMetaDto, PasskeyMetadataForRp }
 

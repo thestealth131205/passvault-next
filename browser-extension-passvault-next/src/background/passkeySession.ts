@@ -183,10 +183,18 @@ export class PasskeySession {
 
     /** Nicht-sensible Metadaten aller zu `rpId` passenden, aktiven Credentials (für die Auswahl-UI im Content-Script). */
     listCredentialsForRp(rpId: string): PasskeyMetadataForRp[] {
+        return this.listAllCredentials().filter((credential) => credential.rpId === rpId)
+    }
+
+    /**
+     * Nicht-sensible Metadaten aller aktiven Credentials, neueste zuerst — für die Verwaltungsansicht
+     * im Popup (Kategorie „Passkeys", Abschnitt 17.5): dort geht es nicht um einen WebAuthn-Vorgang
+     * für eine bestimmte `rpId`, sondern um einen Überblick über alle echten Passkeys dieses Kontos.
+     */
+    listAllCredentials(): PasskeyMetadataForRp[] {
         const result: PasskeyMetadataForRp[] = []
         for (const credential of this.credentials.values()) {
             if (credential.revoked || credential.sync_meta.deleted) continue
-            if (credential.rp_id !== rpId) continue
             result.push({
                 credentialIdB64u: credential.credential_id_b64u,
                 rpId: credential.rp_id,
@@ -196,6 +204,7 @@ export class PasskeySession {
                 createdAt: credential.created_at,
             })
         }
+        result.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         return result
     }
 

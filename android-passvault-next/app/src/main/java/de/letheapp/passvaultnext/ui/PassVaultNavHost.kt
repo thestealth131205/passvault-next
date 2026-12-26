@@ -1,5 +1,6 @@
 package de.letheapp.passvaultnext.ui
 
+import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -21,6 +22,7 @@ import de.letheapp.passvaultnext.data.BiometricUnlockManager
 import de.letheapp.passvaultnext.data.CredentialsStore
 import de.letheapp.passvaultnext.data.ExportFileWriter
 import de.letheapp.passvaultnext.data.PasskeyRepository
+import de.letheapp.passvaultnext.data.SessionState
 import de.letheapp.passvaultnext.data.SessionStatus
 import de.letheapp.passvaultnext.ui.screens.AddressListScreen
 import de.letheapp.passvaultnext.ui.screens.ChangePasswordScreen
@@ -46,18 +48,40 @@ private const val ROUTE_CHANGE_PASSWORD = "change_password"
 private const val ROUTE_ITEM_EDITOR = "item_editor/{itemId}?category={category}"
 private const val ROUTE_IMPORT = "import"
 private const val ROUTE_EXPORT = "export"
-private const val ROUTE_TOTP_SETUP = "totp_setup"
+private const val ROUTE_TOTP_SETUP_BASE = "totp_setup"
+private const val ROUTE_TOTP_SETUP = "$ROUTE_TOTP_SETUP_BASE?secret={secret}"
 private const val NEW_ITEM_MARKER = "__new__"
 
 /**
  * Zentraler Navigationsgraph. Der Einstiegspunkt hängt davon ab, ob bereits Nextcloud-Zugangsdaten
  * hinterlegt sind ([PassVaultApplication.sessionManager] ist dann nicht-null) und, falls ja, vom
  * [SessionStatus] (needs-registration/locked/unlocked, Abschnitt 4/5).
+ *
+ * @param pendingTotpLink ein von außen per `otpauth://`-Link übergebener, noch nicht übernommener
+ * TOTP-Schlüssel (siehe [MainActivity]/[AndroidManifest.xml]) — wird konsumiert, sobald der Tresor
+ * entsperrt ist, und öffnet dann direkt „TOTP erstellen" mit vorausgefülltem Schlüssel.
  */
 @Composable
-fun PassVaultNavHost(app: PassVaultApplication) {
+fun PassVaultNavHost(
+    app: PassVaultApplication,
+    pendingTotpLink: String? = null,
+    onConsumePendingTotpLink: () -> Unit = {},
+) {
     val navController = rememberNavController()
     var connected by remember { mutableStateOf(app.sessionManager != null) }
+
+    // Nicht `app.sessionManager?.state?.collectAsState()`: ein bedingter Compose-Aufruf hinter `?.`
+    // wäre nur so lange unproblematisch, wie sessionManager nie von null auf nicht-null wechselt —
+    // das tut er aber beim ersten Verbinden. Stattdessen wie bei `passkeyRepository` unten: immer
+    // einen echten StateFlow beobachten, nötigenfalls einen leeren Platzhalter.
+    val emptySessionState = remember { MutableStateFlow(SessionState()) }
+    val sessionStatus = (app.sessionManager?.state ?: emptySessionState).collectAsState().value.status
+    LaunchedEffect(pendingTotpLink, sessionStatus) {
+        if (pendingTotpLink != null && sessionStatus == SessionStatus.UNLOCKED) {
+            onConsumePendingTotpLink()
+            navController.navigate("$ROUTE_TOTP_SETUP_BASE?secret=${Uri.encode(pendingTotpLink)}")
+        }
+    }
 
     NavHost(navController = navController, startDestination = if (connected) ROUTE_UNLOCK else ROUTE_SERVER_SETUP) {
         composable(ROUTE_SERVER_SETUP) {
@@ -108,6 +132,10 @@ fun PassVaultNavHost(app: PassVaultApplication) {
         }
 
         composable(ROUTE_UNLOCK) {
+            // Wird beim manuellen/biometrischen Entsperren gesetzt: Dann navigiert UnlockScreen selbst
+            // weiter (ggf. erst nach dem „Zugangsdaten speichern?"-Dialog), statt dass die
+            // UNLOCKED-Weiterleitung unten den Bildschirm sofort verlässt.
+            var unlockingHere by remember { mutableStateOf(false) }
             val session = app.sessionManager
             if (session == null) {
                 LaunchedEffect(Unit) { navController.navigate(ROUTE_SERVER_SETUP) { popUpTo(0) } }
@@ -127,7 +155,7 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                 }
                 return@composable
             }
-            if (sessionState.status == SessionStatus.UNLOCKED) {
+            if (sessionState.status == SessionStatus.UNLOCKED && !unlockingHere) {
                 // Dauerhaft entsperrte Sitzung (Abschnitt 16) wurde beim Prozessstart wiederhergestellt.
                 LaunchedEffect(Unit) {
                     navController.navigate(ROUTE_OVERVIEW) { popUpTo(ROUTE_UNLOCK) { inclusive = true } }
@@ -148,10 +176,12 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                 activity = activity,
                 biometricManager = biometricManager,
                 onUnlock = { password ->
+                    unlockingHere = true
                     try {
                         session.unlock(password)
                         Result.success(Unit)
                     } catch (e: Exception) {
+                        unlockingHere = false
                         Result.failure(e)
                     }
                 },
@@ -194,7 +224,7 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                 onOpenCategory = { category -> navController.navigate("vault_list?category=${category.wireValue}") },
                 onOpenAddresses = { navController.navigate(ROUTE_ADDRESS_LIST) },
                 onNewItem = { category -> navController.navigate(newItemRoute(category)) },
-                onNewTotp = { navController.navigate(ROUTE_TOTP_SETUP) },
+                onNewTotp = { navController.navigate(ROUTE_TOTP_SETUP_BASE) },
                 onLock = {
                     app.lockVault()
                     navController.navigate(ROUTE_UNLOCK) { popUpTo(0) }
@@ -206,7 +236,7 @@ fun PassVaultNavHost(app: PassVaultApplication) {
             AddressListScreen(
                 onBack = { navController.popBackStack() },
                 onNewItem = { category -> navController.navigate(newItemRoute(category)) },
-                onNewTotp = { navController.navigate(ROUTE_TOTP_SETUP) },
+                onNewTotp = { navController.navigate(ROUTE_TOTP_SETUP_BASE) },
             )
         }
 
@@ -248,7 +278,7 @@ fun PassVaultNavHost(app: PassVaultApplication) {
                 onRenameVault = { vaultId, name -> vaultRepository.renameVault(vaultId, name) },
                 onOpenItem = { itemId -> navController.navigate("item_editor/$itemId") },
                 onNewItem = { category -> navController.navigate(newItemRoute(category)) },
-                onNewTotp = { navController.navigate(ROUTE_TOTP_SETUP) },
+                onNewTotp = { navController.navigate(ROUTE_TOTP_SETUP_BASE) },
                 onDeleteItem = { itemId -> vaultRepository.deleteItem(itemId) },
                 onLock = {
                     app.lockVault()
@@ -266,7 +296,17 @@ fun PassVaultNavHost(app: PassVaultApplication) {
             )
         }
 
-        composable(ROUTE_TOTP_SETUP) {
+        composable(
+            ROUTE_TOTP_SETUP,
+            arguments = listOf(
+                navArgument("secret") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+            ),
+        ) { backStackEntry ->
+            val initialSecret = backStackEntry.arguments?.getString("secret")
             val vaultRepository = app.vaultRepository ?: return@composable
             val vaultState by vaultRepository.state.collectAsState()
             val activity = LocalContext.current as FragmentActivity
@@ -275,6 +315,7 @@ fun PassVaultNavHost(app: PassVaultApplication) {
             }
             TotpSetupScreen(
                 logins = logins,
+                initialSecret = initialSecret,
                 vaultNameOf = { itemId -> vaultState.vaultIdOf(itemId)?.let { vaultState.displayName(it) } },
                 onAttachToExisting = { itemId, item -> vaultRepository.updateItem(itemId, item) },
                 onCreateNew = { item ->

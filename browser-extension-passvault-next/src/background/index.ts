@@ -104,7 +104,9 @@ void initializeFromSettings()
 onSettingsChanged((updated) => {
     settings = updated
     if (updated.credentials) {
-        void session.configure(updated.credentials, updated.deviceId)
+        void session.configure(updated.credentials, updated.deviceId).then(() => {
+            broadcast({ type: 'SESSION_STATUS_CHANGED', status: session.statusPayload(settings.autoLockMinutes) })
+        })
     }
 })
 
@@ -244,6 +246,9 @@ async function handleRequest(request: BackgroundRequest, tabId: number | null, o
             const itemId = await session.createItem(plaintext, plainUrl)
             return { itemId, created: true }
         }
+
+        case 'PASSKEY_LIST_ALL':
+            return session.listAllPasskeys()
 
         case 'PASSKEY_LIST_FOR_RP':
             if (!origin || !isValidRpIdForOrigin(origin, request.rpId)) {

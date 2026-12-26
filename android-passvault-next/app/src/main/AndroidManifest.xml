@@ -42,6 +42,18 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!--
+              Öffnet PassVault Next direkt mit dem TOTP-Setup-Screen, wenn eine andere App
+              (z. B. ein QR-Scanner oder „Öffnen mit …") einen otpauth://-Link aufruft, etwa beim
+              Scannen eines 2FA-QR-Codes (docs/crypto-spec.md Abschnitt 19). Host bewusst nicht
+              eingeschränkt, damit sowohl otpauth://totp/… als auch otpauth://hotp/… greifen.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="otpauth" />
+            </intent-filter>
         </activity>
 
         <!--

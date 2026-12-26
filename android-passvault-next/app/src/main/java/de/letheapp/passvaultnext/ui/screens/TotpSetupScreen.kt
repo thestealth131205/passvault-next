@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,6 +75,9 @@ private enum class TotpTarget { EXISTING, NEW }
  * einen anderen Schlüssel, wird vor dem Ersetzen nachgefragt.
  *
  * @param logins entschlüsselte Logins (nur Apps/Webseiten) über alle Tresore, neuester zuerst.
+ * @param initialSecret vorausgefüllter Schlüssel bzw. `otpauth://`-Link, z. B. aus einem von außen
+ * geöffneten QR-Code-Link (siehe [de.letheapp.passvaultnext.ui.MainActivity]) — wird wie ein
+ * manuell eingegebener Link behandelt (Vorschau, Anbieter/Konto-Übernahme).
  * @param onAttachToExisting schreibt den Schlüssel in den vorhandenen Eintrag `itemId`.
  * @param onCreateNew legt einen neuen Eintrag im aktiven Tresor an (inkl. Biometrie-Bestätigung, Abschnitt 16).
  */
@@ -81,6 +85,7 @@ private enum class TotpTarget { EXISTING, NEW }
 @Composable
 fun TotpSetupScreen(
     logins: List<Pair<String, ItemPlaintext>>,
+    initialSecret: String? = null,
     vaultNameOf: (itemId: String) -> String?,
     onAttachToExisting: suspend (itemId: String, item: ItemPlaintext) -> Unit,
     onCreateNew: suspend (item: ItemPlaintext) -> Unit,
@@ -137,6 +142,21 @@ fun TotpSetupScreen(
         if (searchQuery.isBlank()) issuer?.let { searchQuery = it }
         if (newTitle.isBlank()) issuer?.let { newTitle = it }
         if (newUsername.isBlank()) accountName?.let { newUsername = it }
+    }
+
+    // Von außen übergebener Schlüssel (z. B. QR-Code-Scanner-App → otpauth://-Link) — wird wie
+    // eine manuelle Eingabe behandelt, inkl. Vorschau und Anbieter/Konto-Übernahme.
+    LaunchedEffect(initialSecret) {
+        val link = initialSecret
+        if (!link.isNullOrBlank()) {
+            totpSecret = link
+            if (Totp.isUri(link)) {
+                runCatching { Totp.parse(link) }.getOrNull()?.let { parameters ->
+                    SecureBytes.wipe(parameters.secret)
+                    prefillFromLink(parameters.issuer, parameters.accountName)
+                }
+            }
+        }
     }
 
     val pickQrImageLauncher = rememberLauncherForActivityResult(

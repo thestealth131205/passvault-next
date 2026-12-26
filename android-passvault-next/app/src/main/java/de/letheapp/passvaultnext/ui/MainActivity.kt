@@ -1,9 +1,13 @@
 package de.letheapp.passvaultnext.ui
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
 import de.letheapp.passvaultnext.PassVaultApplication
@@ -19,16 +23,37 @@ import de.letheapp.passvaultnext.ui.theme.PassVaultNextTheme
  * casten den Host-Context zwingend auf `FragmentActivity` (von `androidx.biometric.BiometricPrompt` vorgeschrieben).
  */
 class MainActivity : FragmentActivity() {
+    // Von außen (QR-Scanner, „Öffnen mit …") per otpauth://-Link gestartet (siehe AndroidManifest.xml) —
+    // wird von PassVaultNavHost konsumiert, sobald der Tresor entsperrt ist, und öffnet dann direkt
+    // „TOTP erstellen" mit vorausgefülltem Schlüssel.
+    private var pendingTotpLink by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = PassVaultApplication.from(this)
+        pendingTotpLink = extractTotpLink(intent)
 
         setContent {
             PassVaultNextTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    PassVaultNavHost(app)
+                    PassVaultNavHost(
+                        app = app,
+                        pendingTotpLink = pendingTotpLink,
+                        onConsumePendingTotpLink = { pendingTotpLink = null },
+                    )
                 }
             }
         }
     }
+
+    // launchMode="singleTask": Ist die App schon offen, kommt ein neuer otpauth://-Link hier an,
+    // nicht in onCreate.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractTotpLink(intent)?.let { pendingTotpLink = it }
+    }
+
+    private fun extractTotpLink(intent: Intent?): String? =
+        intent?.data?.toString()?.takeIf { it.startsWith("otpauth://", ignoreCase = true) }
 }

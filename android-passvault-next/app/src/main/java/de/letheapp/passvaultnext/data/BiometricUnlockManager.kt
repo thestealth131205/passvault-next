@@ -33,6 +33,10 @@ class BiometricUnlockManager(context: Context) {
     private val prefs: SharedPreferences =
         appContext.getSharedPreferences("passvault_next_biometric", Context.MODE_PRIVATE)
 
+    // Eigene Datei, damit [disable] (leert `prefs` komplett) die Entscheidung „nicht mehr fragen" nicht mitlöscht.
+    private val offerPrefs: SharedPreferences =
+        appContext.getSharedPreferences("passvault_next_biometric_offer", Context.MODE_PRIVATE)
+
     fun isHardwareAvailable(): Boolean {
         val manager = BiometricManager.from(appContext)
         return manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
@@ -40,6 +44,24 @@ class BiometricUnlockManager(context: Context) {
     }
 
     fun isEnabled(): Boolean = prefs.contains(KEY_CIPHERTEXT) && prefs.contains(KEY_IV)
+
+    /**
+     * Ob nach einem manuellen Login gefragt werden soll, die Zugangsdaten per Biometrie zu speichern:
+     * nur wenn die Hardware es kann, es noch nicht eingerichtet ist und der Nutzer nicht dauerhaft
+     * abgelehnt hat. Aktivieren bleibt unabhängig davon jederzeit über die Einstellungen möglich.
+     */
+    fun shouldOfferEnrollment(): Boolean =
+        isHardwareAvailable() && !isEnabled() && !offerPrefs.getBoolean(KEY_OFFER_DECLINED, false)
+
+    /** „Nicht mehr fragen" — unterdrückt [shouldOfferEnrollment] dauerhaft. */
+    fun declineEnrollmentOffer() {
+        offerPrefs.edit().putBoolean(KEY_OFFER_DECLINED, true).apply()
+    }
+
+    /** Hebt „Nicht mehr fragen" wieder auf, sobald Biometrie bewusst aktiviert wurde. */
+    private fun resetEnrollmentOffer() {
+        offerPrefs.edit().remove(KEY_OFFER_DECLINED).apply()
+    }
 
     /** Löscht die verschlüsselte Passwort-Kopie und den Keystore-Schlüssel — deaktiviert Biometrie wieder. */
     fun disable() {
@@ -76,6 +98,7 @@ class BiometricUnlockManager(context: Context) {
                         .putString(KEY_CIPHERTEXT, Base64Codec.encode(ciphertext))
                         .putString(KEY_IV, Base64Codec.encode(authenticatedCipher.iv))
                         .apply()
+                    resetEnrollmentOffer()
                     onResult(Result.success(Unit))
                 } catch (e: Exception) {
                     onResult(Result.failure(e))
@@ -196,5 +219,6 @@ class BiometricUnlockManager(context: Context) {
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val KEY_CIPHERTEXT = "ciphertext"
         private const val KEY_IV = "iv"
+        private const val KEY_OFFER_DECLINED = "offer_declined"
     }
 }

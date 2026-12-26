@@ -1,7 +1,7 @@
 import type { ItemCategory, ItemPlaintext } from '@/crypto/constants'
 import { emptyItemPlaintext, isAutofillCandidate, resolveItemCategory } from '@/crypto/constants'
 import { CATEGORY_META, CATEGORY_ORDER } from '@/shared/categoryMeta'
-import type { BackgroundRequest, BackgroundResponse, ContentScriptRequest, SessionStatusPayload, VaultItemSummary } from '@/shared/messages'
+import type { BackgroundBroadcast, BackgroundRequest, BackgroundResponse, ContentScriptRequest, PasskeyMetadataForRp, SessionStatusPayload, VaultItemSummary } from '@/shared/messages'
 import { loadSettings } from '@/shared/settings'
 
 /**
@@ -26,10 +26,13 @@ type ViewState =
     | { kind: 'detail'; itemId: string }
     | { kind: 'edit'; itemId: string | null; category: ItemCategory }
     | { kind: 'change_password' }
+    | { kind: 'passkeys' }
 
 let view: ViewState = { kind: 'loading' }
 let status: SessionStatusPayload | null = null
 let items: VaultItemSummary[] = []
+/** Echte WebAuthn-Passkeys dieses Kontos (Abschnitt 12) — unabhängig von Einträgen der Kategorie „Passkeys" (Abschnitt 7.1), die nur Notizen sind. */
+let passkeys: PasskeyMetadataForRp[] = []
 let lastError: string | null = null
 /** Aktiver Kategorie-Filter der Liste (`null` = alle) — Abschnitt 7.1. */
 let listCategory: ItemCategory | null = null
@@ -66,6 +69,17 @@ async function refreshStatus(): Promise<void> {
     }
 
     status = await sendToBackground<SessionStatusPayload>({ type: 'GET_SESSION_STATUS' })
+    await applyStatus(status)
+}
+
+/** Nur anwenden, solange das Popup noch auf einen Verbindungs-/Entsperr-Status wartet — eine schon
+ * laufende Listen-/Bearbeitungsansicht darf ein verspäteter Broadcast nicht unterbrechen. */
+function isWaitingView(): boolean {
+    return view.kind === 'loading' || view.kind === 'no_server' || view.kind === 'needs_registration' || view.kind === 'locked'
+}
+
+async function applyStatus(next: SessionStatusPayload): Promise<void> {
+    status = next
     switch (status.status) {
         case 'needs_registration':
             view = { kind: 'needs_registration' }
@@ -86,6 +100,12 @@ async function refreshStatus(): Promise<void> {
     }
     render()
 }
+
+chrome.runtime.onMessage.addListener((message: BackgroundBroadcast) => {
+    if (message.type !== 'SESSION_STATUS_CHANGED') return
+    if (!isWaitingView()) return
+    void applyStatus(message.status)
+})
 
 async function refreshItems(): Promise<void> {
     items = await sendToBackground<VaultItemSummary[]>({ type: 'LIST_ACTIVE_VAULT_ITEMS' })
@@ -239,13 +259,25 @@ function itemSubtitle(item: ItemPlaintext): string {
 function renderList(content: HTMLElement): void {
     renderNewItemMenu(content)
 
+    const linkRow = el('div', { className: 'btn-row', attrs: { style: 'margin: 8px 0;' } })
+    const passkeysLink = el('a', { className: 'link', text: 'Passkeys verwalten' })
+    passkeysLink.addEventListener('click', async () => {
+        lastError = null
+        try {
+            passkeys = await sendToBackground<PasskeyMetadataForRp[]>({ type: 'PASSKEY_LIST_ALL' })
+            view = { kind: 'passkeys' }
+        } catch (error) {
+            lastError = error instanceof Error ? error.message : String(error)
+        }
+        render()
+    })
     const changePasswordLink = el('a', { className: 'link', text: 'Master-Passwort ändern' })
     changePasswordLink.addEventListener('click', () => {
         view = { kind: 'change_password' }
         render()
     })
-    content.append(el('div', { attrs: { style: 'margin: 8px 0;' } }))
-    content.append(changePasswordLink)
+    linkRow.append(passkeysLink, changePasswordLink)
+    content.append(linkRow)
 
     if (items.length === 0) {
         content.append(el('div', { className: 'empty-state', text: 'Dieser Tresor enthält noch keine Einträge.' }))
@@ -633,6 +665,59 @@ function renderChangePassword(content: HTMLElement): void {
     content.append(form)
 }
 
+/**
+ * Verwaltungsansicht für echte WebAuthn-Passkeys (Abschnitt 12.6, analog zur Kategorie „Passkeys"
+ * in der Android-App): zeigt Webseite, Benutzer und Anlegedatum jedes Passkeys dieses Kontos.
+ * Anlegen geht nur über den eigentlichen WebAuthn-Vorgang auf der jeweiligen Webseite — hier wird
+ * nur verwaltet/gelöscht, nicht neu erzeugt.
+ */
+function renderPasskeys(content: HTMLElement): void {
+    const backLink = el('a', { className: 'link', text: '← Zurück zur Liste' })
+    backLink.addEventListener('click', () => {
+        view = { kind: 'list' }
+        render()
+    })
+    content.append(backLink)
+
+    content.append(
+        el('p', {
+            text: 'Echte Passkeys entstehen nur, wenn du auf einer Webseite „Passkey erstellen" wählst und dabei PassVault Next als Anbieter auswählst. Von Google oder anderen Diensten importierte Passkeys gibt es nicht — deren private Schlüssel geben diese Dienste nicht heraus.',
+            attrs: { style: 'margin: 10px 0; font-size: 12px; color: var(--muted, #888);' },
+        }),
+    )
+
+    if (passkeys.length === 0) {
+        content.append(el('div', { className: 'empty-state', text: 'Noch keine Passkeys in diesem Konto.' }))
+        return
+    }
+
+    const list = el('ul', { className: 'item-list' })
+    for (const passkey of passkeys) {
+        const row = el('li', { className: 'item-row' })
+        row.append(el('div', { className: 'title', text: `🔑 ${passkey.rpId}` }))
+        const created = new Date(passkey.createdAt)
+        const createdLabel = Number.isNaN(created.getTime()) ? passkey.createdAt : created.toLocaleString('de-DE')
+        row.append(el('div', { className: 'username', text: `${passkey.userName || passkey.userDisplayName || '—'} · angelegt am ${createdLabel}` }))
+
+        const deleteButton = el('button', { className: 'btn-danger', text: 'Löschen', attrs: { type: 'button', style: 'margin-top: 6px;' } })
+        deleteButton.addEventListener('click', async (event) => {
+            event.stopPropagation()
+            if (!window.confirm(`Passkey für „${passkey.rpId}" wirklich löschen? Du kannst dich dort danach nicht mehr per Passkey anmelden.`)) return
+            lastError = null
+            try {
+                await sendToBackground({ type: 'PASSKEY_DELETE', credentialIdB64u: passkey.credentialIdB64u })
+                passkeys = await sendToBackground<PasskeyMetadataForRp[]>({ type: 'PASSKEY_LIST_ALL' })
+            } catch (error) {
+                lastError = error instanceof Error ? error.message : String(error)
+            }
+            render()
+        })
+        row.append(deleteButton)
+        list.append(row)
+    }
+    content.append(list)
+}
+
 function render(): void {
     if (!app) return
     clear(app)
@@ -713,6 +798,14 @@ function render(): void {
             const content = el('div', { className: 'content' })
             renderErrorBanner(content)
             renderChangePassword(content)
+            container.append(content)
+            break
+        }
+        case 'passkeys': {
+            renderHeader(container, 'Passkeys', true)
+            const content = el('div', { className: 'content' })
+            renderErrorBanner(content)
+            renderPasskeys(content)
             container.append(content)
             break
         }

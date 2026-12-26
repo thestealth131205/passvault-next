@@ -925,3 +925,21 @@ jeder Berechnung überschrieben (Abschnitt 11).
 
 Nextcloud-Frontend und Browser-Erweiterung speichern und erhalten das Feld bereits, erzeugen
 aber noch keine Codes.
+
+### 19.4 Automatisches Öffnen per QR-Code-Scan
+
+`MainActivity` ist für die Android-Intent-Action `VIEW` mit Schema `otpauth` registriert
+(`AndroidManifest.xml`, Host bewusst nicht eingeschränkt, deckt sowohl `otpauth://totp/…` als
+auch `otpauth://hotp/…` ab). Erkennt eine andere App (QR-Scanner, Kamera-App, „Öffnen mit …")
+beim Scannen eines TOTP-QR-Codes den `otpauth://`-Link und startet ihn per `ACTION_VIEW`, öffnet
+sich PassVault Next direkt:
+
+- Ist der Tresor noch gesperrt oder die App noch nicht offen, läuft zuerst der normale
+  Entsperr-Ablauf (ggf. Biometrie, Abschnitt 16); der Link wird so lange vorgehalten
+  (`MainActivity.pendingTotpLink`).
+- Sobald der Tresor entsperrt ist, navigiert `PassVaultNavHost` automatisch zum Screen
+  „TOTP erstellen" (Abschnitt 19.3) mit bereits eingetragenem Schlüssel/Link — der Nutzer muss
+  nur noch den Ziel-Login auswählen oder neu anlegen und bestätigen. Es wird nichts automatisch
+  gespeichert, ohne dass der Nutzer den Zielanlass auswählt.
+- Läuft die App bereits (`launchMode="singleTask"`), kommt ein erneuter Scan über `onNewIntent`
+  an, nicht über einen Neustart der Activity.
