@@ -61,7 +61,7 @@ fun TotpCodesScreen(
             if (totpItems.isEmpty()) {
                 Text(
                     text = "Noch kein Eintrag hat einen Zwei-Faktor-Code hinterlegt. Lege einen über " +
-                        "„TOTP erstellen" im Plus-Menü an oder trage den Schlüssel im Eintrags-Editor ein.",
+                        "„TOTP erstellen“ im Plus-Menü an oder trage den Schlüssel im Eintrags-Editor ein.",
                     modifier = Modifier.padding(32.dp),
                 )
             } else {
