@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -55,9 +56,11 @@ fun OverviewScreen(
     totalCount: Int,
     categoryCounts: Map<ItemCategory, Int>,
     addressCount: Int,
+    totpCount: Int,
     onOpenAll: () -> Unit,
     onOpenCategory: (ItemCategory) -> Unit,
     onOpenAddresses: () -> Unit,
+    onOpenTotpCodes: () -> Unit,
     onNewItem: (ItemCategory) -> Unit,
     onNewTotp: () -> Unit,
     onLock: () -> Unit,
@@ -135,6 +138,13 @@ fun OverviewScreen(
                 label = "Adressen",
                 count = addressCount,
                 onClick = onOpenAddresses,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+            OverviewCategoryRow(
+                icon = Icons.Filled.Refresh,
+                label = "Authenticator-Codes",
+                count = totpCount,
+                onClick = onOpenTotpCodes,
                 modifier = Modifier.padding(top = 12.dp, bottom = 88.dp),
             )
         }

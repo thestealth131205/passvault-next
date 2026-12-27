@@ -914,6 +914,11 @@ jeder Berechnung überschrieben (Abschnitt 11).
   gewählte Login schon einen anderen Schlüssel, wird vor dem Ersetzen nachgefragt. Gespeichert
   wird dieselbe Speicherform wie im Editor.
 - **Liste:** Einträge mit Schlüssel zeigen den aktuellen Code; Tippen kopiert ihn.
+- **Übersicht → „Authenticator-Codes":** eigene, von allen übrigen Eintragsfeldern befreite
+  Liste aller Einträge mit TOTP-Schlüssel (tresorübergreifend wie die Passkey-Liste). Je Zeile
+  steht der laufende Code groß, darunter kleiner Titel/URL und Tresorname, rechts ein Kreis, der
+  mit dem Ablauf des aktuellen Codes leerer wird (`TotpCountdownRing`, letzte 5 Sekunden rot).
+  Tippen auf eine Zeile kopiert den Code.
 - **Zwischenablage:** Codes werden mit `android.content.extra.IS_SENSITIVE` kopiert.
 - **Autofill:** Code-Felder werden erkannt über Android-Hints (`smsOTPCode*`, `2faAppOTPCode*`),
   `autocomplete="one-time-code"`, Chromiums Feldtyp `ONE_TIME_CODE` sowie Schlüsselwörter in

@@ -34,6 +34,7 @@ import de.letheapp.passvaultnext.ui.screens.ItemEditorScreen
 import de.letheapp.passvaultnext.ui.screens.OverviewScreen
 import de.letheapp.passvaultnext.ui.screens.RegisterScreen
 import de.letheapp.passvaultnext.ui.screens.ServerSetupScreen
+import de.letheapp.passvaultnext.ui.screens.TotpCodesScreen
 import de.letheapp.passvaultnext.ui.screens.TotpSetupScreen
 import de.letheapp.passvaultnext.ui.screens.UnlockScreen
 import de.letheapp.passvaultnext.ui.screens.VaultListScreen
@@ -43,6 +44,7 @@ private const val ROUTE_REGISTER = "register"
 private const val ROUTE_UNLOCK = "unlock"
 private const val ROUTE_OVERVIEW = "overview"
 private const val ROUTE_ADDRESS_LIST = "address_list"
+private const val ROUTE_TOTP_CODES = "totp_codes_list"
 private const val ROUTE_VAULT_LIST = "vault_list?category={category}"
 private const val ROUTE_CHANGE_PASSWORD = "change_password"
 private const val ROUTE_ITEM_EDITOR = "item_editor/{itemId}?category={category}"
@@ -220,9 +222,11 @@ fun PassVaultNavHost(
                 totalCount = vaultState.activeItems.size + passkeyCount,
                 categoryCounts = categoryCounts,
                 addressCount = 0,
+                totpCount = vaultState.allItemsNewestFirst.count { it.second.totpSecret.isNotBlank() },
                 onOpenAll = { navController.navigate("vault_list") },
                 onOpenCategory = { category -> navController.navigate("vault_list?category=${category.wireValue}") },
                 onOpenAddresses = { navController.navigate(ROUTE_ADDRESS_LIST) },
+                onOpenTotpCodes = { navController.navigate(ROUTE_TOTP_CODES) },
                 onNewItem = { category -> navController.navigate(newItemRoute(category)) },
                 onNewTotp = { navController.navigate(ROUTE_TOTP_SETUP_BASE) },
                 onLock = {
@@ -237,6 +241,20 @@ fun PassVaultNavHost(
                 onBack = { navController.popBackStack() },
                 onNewItem = { category -> navController.navigate(newItemRoute(category)) },
                 onNewTotp = { navController.navigate(ROUTE_TOTP_SETUP_BASE) },
+            )
+        }
+
+        composable(ROUTE_TOTP_CODES) {
+            val vaultRepository = app.vaultRepository ?: return@composable
+            val vaultState by vaultRepository.state.collectAsState()
+            // Tresorübergreifend, wie die Passkey-Liste — ein Zwei-Faktor-Code kann in jedem Tresor liegen.
+            val totpItems = remember(vaultState) {
+                vaultState.allItemsNewestFirst.filter { it.second.totpSecret.isNotBlank() }
+            }
+            TotpCodesScreen(
+                totpItems = totpItems,
+                vaultNameOf = { itemId -> vaultState.vaultIdOf(itemId)?.let { vaultState.displayName(it) } },
+                onBack = { navController.popBackStack() },
             )
         }
 

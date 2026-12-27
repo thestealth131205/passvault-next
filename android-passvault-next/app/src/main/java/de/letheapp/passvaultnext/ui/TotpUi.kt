@@ -9,11 +9,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.PersistableBundle
 import android.widget.Toast
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -98,6 +101,31 @@ fun TotpCodeCard(code: TotpCode, caption: String?, modifier: Modifier = Modifier
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
+    }
+}
+
+/**
+ * Kreis, der mit dem Ablaufen des aktuellen Codes leerer wird (volle Zeit = ganzer Ring, kurz vor
+ * Ablauf fast leer) — für die Übersichtsliste aller Authenticator-Codes. Zeigt in der Mitte die
+ * verbleibenden Sekunden als kleine Zahl.
+ */
+@Composable
+fun TotpCountdownRing(code: TotpCode, modifier: Modifier = Modifier) {
+    val fraction = code.secondsRemaining.toFloat() / code.periodSeconds.toFloat()
+    val urgent = code.secondsRemaining <= 5
+    Box(modifier = modifier.size(36.dp), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(
+            progress = { fraction },
+            modifier = Modifier.size(36.dp),
+            strokeWidth = 3.dp,
+            color = if (urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+        )
+        Text(
+            text = code.secondsRemaining.toString(),
+            style = MaterialTheme.typography.labelSmall,
+            color = if (urgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
