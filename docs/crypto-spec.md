@@ -948,3 +948,62 @@ sich PassVault Next direkt:
   gespeichert, ohne dass der Nutzer den Zielanlass auswählt.
 - Läuft die App bereits (`launchMode="singleTask"`), kommt ein erneuter Scan über `onNewIntent`
   an, nicht über einen Neustart der Activity.
+
+## 20. Automatische Update-Prüfung (Browser-Erweiterung)
+
+Die Browser-Erweiterung wird nicht über einen Store vertrieben, sondern manuell aus einer
+GitHub-Release-ZIP installiert — Chromes eingebauter `update_url`-Mechanismus (nur für aus dem
+Store oder mit signiertem `update_url`-Paket installierte Erweiterungen) greift hier nicht. Ein
+echtes stilles Nachinstallieren ist für eine so geladene Erweiterung grundsätzlich nicht möglich.
+
+- **Prüfung** (`src/shared/updateCheck.ts`): Der Hintergrund-Service-Worker liest per `fetch`
+  periodisch (alle 6 Stunden, zusätzlich sofort bei jedem Start des Service Workers) die
+  `version` aus der `manifest.json` des `main`-Branches über
+  `raw.githubusercontent.com/thestealth131205/passvault-next/main/browser-extension-passvault-next/manifest.json`
+  (kein API-Token nötig, bereits durch `host_permissions: ["https://*/*"]` abgedeckt) und
+  vergleicht sie gegen `chrome.runtime.getManifest().version`.
+- **Benachrichtigung:** Ist die Remote-Version neuer, setzt der Service Worker ein rotes Badge
+  auf das Erweiterungssymbol (`chrome.action.setBadgeText`, sichtbar auch ohne geöffnetes
+  Popup) und broadcastet `UPDATE_STATUS_CHANGED`. Popup und Optionsseite zeigen zusätzlich einen
+  Banner/Abschnitt mit einem Link zur GitHub-Release-Seite.
+- **Manuelle Prüfung:** Die Optionsseite bietet einen „Jetzt nach Updates suchen"-Knopf
+  (`CHECK_FOR_UPDATE`-Nachricht), der die Prüfung sofort erneut auslöst, statt auf den nächsten
+  Alarm zu warten.
+- **Grenzen:** Das Ergebnis ist ausschließlich eine Benachrichtigung mit Download-Link — der
+  Nutzer muss die neue ZIP weiterhin manuell herunterladen, die alte Erweiterung entfernen und
+  die neue als entpackte Erweiterung laden (bzw. künftig über die GitHub-Action-Release-ZIP).
+
+## 21. Biometrische Entsperrung (Browser-Erweiterung)
+
+Pendant zu `BiometricUnlockManager.kt` (Android, Abschnitt 16), angepasst an die Web-Plattform:
+Es gibt kein zur Android-Keystore-Hardware äquivalentes Browser-API, das beliebige
+Erweiterungsdaten direkt an eine Biometrie-Prüfung bindet. Der korrekte Web-Ersatz ist die
+WebAuthn-`prf`-Extension (CTAP2 `hmac-secret`), die von Plattform-Authenticators mit Biometrie
+(Windows Hello, Touch ID, Android-Fingerabdruck über einen gepaarten Browser) unterstützt wird.
+
+- **Verfügbarkeitsprüfung:** `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()`
+  entscheidet, ob die Option überhaupt angeboten wird (`src/crypto/biometricUnlock.ts`). Fehlt
+  anschließend `prf.enabled` in den Extension-Ergebnissen eines angelegten Credentials (ältere
+  Authenticator-Firmware ohne `hmac-secret`), schlägt die Einrichtung mit einer klaren
+  Fehlermeldung fehl, statt eine kaputte, immer scheiternde Entsperrung anzulegen.
+- **Einrichtung** (`enrollBiometricUnlock`): Legt via `navigator.credentials.create()` ein
+  Plattform-Credential an (`authenticatorAttachment: "platform"`, `residentKey: "required"`,
+  `userVerification: "required"`), mit `extensions.prf.eval.first` = einem festen, nicht
+  geheimen Anwendungs-Salt (`"passvault-next-ext-biometric-unlock:v1"`, reine Domain-Trennung).
+  Der zurückgegebene PRF-Output (32 Byte, nur nach erfolgreicher Biometrie-Prüfung identisch
+  reproduzierbar) wird per HKDF-SHA256 (`info="passvault-ext-biometric-unlock:v1"`, zufälliges
+  Salt pro Installation) zu einem AES-256-GCM-Schlüssel abgeleitet, mit dem das **Master-Passwort**
+  (nicht MK) verschlüsselt wird — AAD `"passvault-ext-biometric-unlock:v1|" + userId`. Envelope,
+  Credential-ID und HKDF-Salt landen in `chrome.storage.local` (`ExtensionSettings.
+  biometricUnlock`), niemals das Passwort im Klartext.
+- **Entsperren** (`unlockWithBiometrics`): `navigator.credentials.get()` mit derselben
+  `prf.eval.first` fordert erneut Biometrie an; bei Erfolg liefert der Authenticator denselben
+  PRF-Output zurück, der Envelope wird entschlüsselt, und das Popup ruft mit dem so gewonnenen
+  Passwort denselben `UNLOCK`-Nachrichtenpfad wie bei manueller Eingabe auf — kein separater
+  Krypto-Pfad im Hintergrund-Service-Worker nötig.
+- **Kontext-Einschränkung:** `navigator.credentials` existiert nicht in einem MV3-Service-Worker
+  (kein DOM). Einrichtung und Entsperrung laufen deshalb ausschließlich im Popup (echte
+  Nutzer-Geste durch den Klick erforderlich, wie von WebAuthn verlangt).
+- **Entfernen der Server-Verbindung** (`clearCredentials()`) löscht die biometrische Entsperrung
+  mit, da ihre AAD an die `userId` gebunden ist und der Envelope ohne passende Verbindung ohnehin
+  nutzlos wäre.

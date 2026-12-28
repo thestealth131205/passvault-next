@@ -6,6 +6,7 @@ import { extractRegistrableDomain, sortByCloseness } from '@/shared/domain'
 import { loadSettings, onSettingsChanged, type ExtensionSettings } from '@/shared/settings'
 import { base64UrlToBytes } from '@/crypto/encoding'
 import { isValidRpIdForOrigin } from '@/shared/webauthnOrigin'
+import { checkForUpdate, loadUpdateStatus, type UpdateStatus } from '@/shared/updateCheck'
 import type {
     AttachmentMetaDto,
     BackgroundBroadcast,
@@ -34,12 +35,23 @@ import type {
 const TICK_ALARM_NAME = 'passvault-next-tick'
 const TICK_PERIOD_MINUTES = 0.5
 
+/**
+ * Automatische Update-Prüfung (siehe `src/shared/updateCheck.ts`): Alle 6 Stunden sowie sofort
+ * bei jedem Start des Service Workers ein Blick auf die `manifest.json` des `main`-Branches.
+ * Steht dort eine neuere Version, zeigt ein Badge auf dem Erweiterungssymbol (sichtbar auch ohne
+ * geöffnetes Popup) darauf hin — ein echtes stilles Nachinstallieren ist für eine manuell aus
+ * einer GitHub-Release-ZIP geladene Erweiterung nicht möglich (kein `update_url`).
+ */
+const UPDATE_CHECK_ALARM_NAME = 'passvault-next-update-check'
+const UPDATE_CHECK_PERIOD_MINUTES = 360
+
 const session = new Session()
 let settings: ExtensionSettings = {
     credentials: null,
     autoLockMinutes: 5,
     deviceId: 'uninitialized',
     alwaysOfferPasswords: false,
+    biometricUnlock: null,
 }
 let lastActivityAt = Date.now()
 
@@ -76,8 +88,13 @@ function broadcast(message: BackgroundBroadcast): void {
 }
 
 chrome.alarms.create(TICK_ALARM_NAME, { periodInMinutes: TICK_PERIOD_MINUTES })
+chrome.alarms.create(UPDATE_CHECK_ALARM_NAME, { periodInMinutes: UPDATE_CHECK_PERIOD_MINUTES })
 
 chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === UPDATE_CHECK_ALARM_NAME) {
+        void runUpdateCheck()
+        return
+    }
     if (alarm.name !== TICK_ALARM_NAME) return
     if (!session.isUnlocked) return
 
@@ -88,6 +105,19 @@ chrome.alarms.onAlarm.addListener((alarm) => {
         broadcast({ type: 'SESSION_STATUS_CHANGED', status: session.statusPayload(settings.autoLockMinutes) })
     }
 })
+
+async function runUpdateCheck(): Promise<UpdateStatus> {
+    const status = await checkForUpdate()
+    await chrome.action.setBadgeText({ text: status.updateAvailable ? '1' : '' })
+    if (status.updateAvailable) {
+        await chrome.action.setBadgeBackgroundColor({ color: '#d93025' })
+    }
+    broadcast({ type: 'UPDATE_STATUS_CHANGED', status })
+    return status
+}
+
+// Sofortige erste Prüfung beim Hochfahren des Service Workers (nicht erst nach 6 Stunden warten).
+void runUpdateCheck()
 
 chrome.runtime.onStartup.addListener(() => {
     void initializeFromSettings()
@@ -274,6 +304,12 @@ async function handleRequest(request: BackgroundRequest, tabId: number | null, o
         case 'PASSKEY_DELETE':
             await session.deletePasskey(request.credentialIdB64u)
             return { deleted: true }
+
+        case 'GET_UPDATE_STATUS':
+            return await loadUpdateStatus() satisfies UpdateStatus
+
+        case 'CHECK_FOR_UPDATE':
+            return await runUpdateCheck() satisfies UpdateStatus
 
         default: {
             const exhaustiveCheck: never = request

@@ -10,6 +10,8 @@
  * Nextcloud-App-Passwort-Zugangsdaten, mit denen die Erweiterung sich gegenüber dem Server
  * authentisiert (Abschnitt 10 der Krypto-Spezifikation: eine von PassVault unabhängige Schicht).
  */
+import type { BiometricUnlockRecord } from '@/crypto/biometricUnlock'
+
 export interface ServerCredentials {
     serverBaseUrl: string
     username: string
@@ -36,6 +38,12 @@ export interface ExtensionSettings {
      * docs/crypto-spec.md Abschnitt 14.
      */
     alwaysOfferPasswords: boolean
+    /**
+     * Biometrische Entsperrung (siehe `src/crypto/biometricUnlock.ts`) — `null`, solange nicht
+     * eingerichtet. Enthält nie das Master-Passwort im Klartext, nur dessen mit einem
+     * biometrie-gebundenen WebAuthn-PRF-Schlüssel verschlüsselten Envelope.
+     */
+    biometricUnlock: BiometricUnlockRecord | null
 }
 
 const STORAGE_KEY = 'passvault_next_settings'
@@ -52,6 +60,7 @@ const DEFAULT_SETTINGS: ExtensionSettings = {
     autoLockMinutes: DEFAULT_AUTO_LOCK_MINUTES,
     deviceId: generateDeviceId(),
     alwaysOfferPasswords: false,
+    biometricUnlock: null,
 }
 
 export async function loadSettings(): Promise<ExtensionSettings> {
@@ -68,6 +77,7 @@ export async function loadSettings(): Promise<ExtensionSettings> {
             autoLockMinutes: value.autoLockMinutes ?? DEFAULT_AUTO_LOCK_MINUTES,
             deviceId: generateDeviceId(),
             alwaysOfferPasswords: value.alwaysOfferPasswords ?? false,
+            biometricUnlock: value.biometricUnlock ?? null,
         }
         await saveSettings(withDeviceId)
         return withDeviceId
@@ -77,6 +87,7 @@ export async function loadSettings(): Promise<ExtensionSettings> {
         autoLockMinutes: value.autoLockMinutes ?? DEFAULT_AUTO_LOCK_MINUTES,
         deviceId: value.deviceId,
         alwaysOfferPasswords: value.alwaysOfferPasswords ?? false,
+        biometricUnlock: value.biometricUnlock ?? null,
     }
 }
 
@@ -91,7 +102,14 @@ export async function saveCredentials(credentials: ServerCredentials): Promise<v
 
 export async function clearCredentials(): Promise<void> {
     const current = await loadSettings()
-    await saveSettings({ ...current, credentials: null })
+    // Biometrische Entsperrung ist an diesen Nextcloud-Account gebunden (AAD enthält die
+    // `userId`) — entfernt man die Verbindung, wäre der Envelope ohnehin nutzlos.
+    await saveSettings({ ...current, credentials: null, biometricUnlock: null })
+}
+
+export async function saveBiometricUnlock(record: BiometricUnlockRecord | null): Promise<void> {
+    const current = await loadSettings()
+    await saveSettings({ ...current, biometricUnlock: record })
 }
 
 export async function saveAutoLockMinutes(minutes: number): Promise<void> {

@@ -2,7 +2,14 @@ import type { ItemCategory, ItemPlaintext } from '@/crypto/constants'
 import { emptyItemPlaintext, isAutofillCandidate, resolveItemCategory } from '@/crypto/constants'
 import { CATEGORY_META, CATEGORY_ORDER } from '@/shared/categoryMeta'
 import type { BackgroundBroadcast, BackgroundRequest, BackgroundResponse, ContentScriptRequest, PasskeyMetadataForRp, SessionStatusPayload, VaultItemSummary } from '@/shared/messages'
-import { loadSettings } from '@/shared/settings'
+import { loadSettings, saveBiometricUnlock, type ExtensionSettings } from '@/shared/settings'
+import {
+    BiometricUnlockUnavailableError,
+    enrollBiometricUnlock,
+    isPlatformAuthenticatorAvailable,
+    unlockWithBiometrics,
+} from '@/crypto/biometricUnlock'
+import { RELEASES_URL, type UpdateStatus } from '@/shared/updateCheck'
 
 /**
  * Erweiterungs-Popup: Entsperren/Registrieren, Tresor-/Eintrag-Liste, Eintrag-Details, manuelles
@@ -27,6 +34,7 @@ type ViewState =
     | { kind: 'edit'; itemId: string | null; category: ItemCategory }
     | { kind: 'change_password' }
     | { kind: 'passkeys' }
+    | { kind: 'biometric_setup' }
 
 let view: ViewState = { kind: 'loading' }
 let status: SessionStatusPayload | null = null
@@ -36,6 +44,10 @@ let passkeys: PasskeyMetadataForRp[] = []
 let lastError: string | null = null
 /** Aktiver Kategorie-Filter der Liste (`null` = alle) — Abschnitt 7.1. */
 let listCategory: ItemCategory | null = null
+let settings: ExtensionSettings | null = null
+/** Einmal pro Popup-Start geprüft (ändert sich nicht während der Laufzeit eines Geräts). */
+let biometricHardwareAvailable = false
+let updateStatus: UpdateStatus | null = null
 
 const app = document.getElementById('app')
 if (!app) throw new Error('Popup-Root-Element #app fehlt.')
@@ -61,7 +73,14 @@ function sendToBackground<T>(request: BackgroundRequest): Promise<T> {
 }
 
 async function refreshStatus(): Promise<void> {
-    const settings = await loadSettings()
+    settings = await loadSettings()
+    if (!biometricHardwareAvailable) {
+        biometricHardwareAvailable = await isPlatformAuthenticatorAvailable()
+    }
+    void sendToBackground<UpdateStatus>({ type: 'GET_UPDATE_STATUS' }).then((result) => {
+        updateStatus = result
+        render()
+    })
     if (!settings.credentials) {
         view = { kind: 'no_server' }
         render()
@@ -102,6 +121,11 @@ async function applyStatus(next: SessionStatusPayload): Promise<void> {
 }
 
 chrome.runtime.onMessage.addListener((message: BackgroundBroadcast) => {
+    if (message.type === 'UPDATE_STATUS_CHANGED') {
+        updateStatus = message.status
+        render()
+        return
+    }
     if (message.type !== 'SESSION_STATUS_CHANGED') return
     if (!isWaitingView()) return
     void applyStatus(message.status)
@@ -156,11 +180,59 @@ function renderErrorBanner(container: HTMLElement): void {
     container.append(banner)
 }
 
+/**
+ * Automatische Update-Benachrichtigung (siehe `src/shared/updateCheck.ts`): Die Erweiterung wird
+ * manuell aus einer GitHub-Release-ZIP installiert, ein stilles Update ist nicht möglich — dieser
+ * Banner ist daher ein Hinweis mit Link zur Release-Seite, kein Fortschrittsbalken.
+ */
+function renderUpdateBanner(container: HTMLElement): void {
+    if (!updateStatus?.updateAvailable || !updateStatus.latestVersion) return
+    const banner = el('div', { className: 'update-banner' })
+    banner.append(el('span', {
+        text: `Update verfügbar: ${updateStatus.installedVersion} → ${updateStatus.latestVersion}`,
+    }))
+    const link = el('a', { className: 'link', text: 'Release-Seite öffnen' })
+    link.addEventListener('click', () => chrome.tabs.create({ url: RELEASES_URL }))
+    banner.append(link)
+    container.append(banner)
+}
+
 function renderNoServer(content: HTMLElement): void {
     content.append(el('div', { className: 'empty-state', text: 'Kein Server konfiguriert.' }))
     const openOptions = el('button', { className: 'btn-primary', text: 'Server in den Einstellungen konfigurieren' })
     openOptions.addEventListener('click', () => chrome.runtime.openOptionsPage())
     content.append(openOptions)
+}
+
+/**
+ * Zeigt den „Mit Biometrie entsperren"-Knopf im Entsperr-Bildschirm, aber nur wenn das Gerät
+ * einen Plattform-Authenticator hat UND zuvor eine biometrische Entsperrung eingerichtet wurde
+ * (Abschnitt 11, Pendant zu `BiometricUnlockManager.kt` in Android). Bricht der Nutzer den
+ * Biometrie-Dialog ab oder schlägt die Prüfung fehl, bleibt einfach die normale
+ * Passwort-Eingabe darunter bestehen — kein Zwang, kein Datenverlust.
+ */
+function renderBiometricUnlockButton(content: HTMLElement): void {
+    const record = settings?.biometricUnlock
+    if (!record || !biometricHardwareAvailable) return
+
+    const button = el('button', { className: 'btn-primary', text: '🔒 Mit Biometrie entsperren', attrs: { type: 'button', style: 'margin-bottom: 10px;' } })
+    button.addEventListener('click', async () => {
+        button.disabled = true
+        try {
+            lastError = null
+            const password = await unlockWithBiometrics(record)
+            await sendToBackground({ type: 'UNLOCK', password })
+            await refreshStatus()
+        } catch (error) {
+            lastError = error instanceof BiometricUnlockUnavailableError
+                ? error.message
+                : error instanceof Error ? error.message : String(error)
+            render()
+        } finally {
+            button.disabled = false
+        }
+    })
+    content.append(button)
 }
 
 function renderPasswordForm(
@@ -277,6 +349,14 @@ function renderList(content: HTMLElement): void {
         render()
     })
     linkRow.append(passkeysLink, changePasswordLink)
+    if (biometricHardwareAvailable) {
+        const biometricLink = el('a', { className: 'link', text: 'Biometrische Entsperrung' })
+        biometricLink.addEventListener('click', () => {
+            view = { kind: 'biometric_setup' }
+            render()
+        })
+        linkRow.append(biometricLink)
+    }
     content.append(linkRow)
 
     if (items.length === 0) {
@@ -718,6 +798,78 @@ function renderPasskeys(content: HTMLElement): void {
     content.append(list)
 }
 
+/**
+ * Einrichtung/Deaktivierung der biometrischen Entsperrung (Abschnitt 11). Einrichten verlangt
+ * einmalig das aktuelle Master-Passwort — nicht, weil es hier geprüft würde (das würde einen
+ * echten Login-Versuch brauchen), sondern weil genau dieses Passwort hinterher per Biometrie statt
+ * per Tippen freigegeben werden soll. Ein falsch eingetipptes Passwort würde erst beim nächsten
+ * biometrischen Entsperren aussehen wie ein normaler Login-Fehler, kein Sicherheitsproblem, nur
+ * ein nutzloser Eintrag, den man dann neu einrichten müsste.
+ */
+function renderBiometricSetup(content: HTMLElement): void {
+    const backLink = el('a', { className: 'link', text: '← Zurück zur Liste' })
+    backLink.addEventListener('click', () => {
+        view = { kind: 'list' }
+        render()
+    })
+    content.append(backLink)
+
+    const record = settings?.biometricUnlock
+    if (record) {
+        content.append(el('p', { text: 'Biometrische Entsperrung ist für dieses Konto eingerichtet.', attrs: { style: 'margin: 10px 0;' } }))
+        const disableButton = el('button', { className: 'btn-danger', text: 'Deaktivieren', attrs: { type: 'button' } })
+        disableButton.addEventListener('click', async () => {
+            await saveBiometricUnlock(null)
+            if (settings) settings.biometricUnlock = null
+            render()
+        })
+        content.append(disableButton)
+        return
+    }
+
+    content.append(el('p', {
+        text: 'Lege dein Master-Passwort einmal fest, um es künftig per Fingerabdruck, Gesichtserkennung oder Geräte-PIN freizugeben, statt es jedes Mal einzutippen. Diese Erweiterung speichert dabei nie dein Passwort im Klartext — nur eine Version davon, die ohne erneute Biometrie-Bestätigung nicht lesbar ist.',
+        attrs: { style: 'margin: 10px 0; font-size: 12px; color: var(--muted, #888);' },
+    }))
+
+    const form = el('form', { attrs: { style: 'margin-top: 12px;' } })
+    const field = el('div', { className: 'field' })
+    field.append(el('label', { text: 'Aktuelles Master-Passwort' }))
+    const input = el('input', { attrs: { type: 'password', autocomplete: 'current-password' } })
+    field.append(input)
+    form.append(field)
+    const submitButton = el('button', { className: 'btn-primary', text: 'Biometrie aktivieren', attrs: { type: 'submit' } })
+    form.append(submitButton)
+
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault()
+        const userId = status?.userId
+        if (!userId) {
+            lastError = 'Kein Konto erkannt — bitte Popup neu öffnen.'
+            render()
+            return
+        }
+        submitButton.disabled = true
+        try {
+            lastError = null
+            const enrolled = await enrollBiometricUnlock(userId, input.value)
+            await saveBiometricUnlock(enrolled)
+            if (settings) settings.biometricUnlock = enrolled
+            view = { kind: 'list' }
+            render()
+        } catch (error) {
+            lastError = error instanceof BiometricUnlockUnavailableError
+                ? error.message
+                : error instanceof Error ? error.message : String(error)
+            render()
+        } finally {
+            submitButton.disabled = false
+        }
+    })
+
+    content.append(form)
+}
+
 function render(): void {
     if (!app) return
     clear(app)
@@ -726,6 +878,7 @@ function render(): void {
     if (view.kind !== 'edit') editDraft = null
 
     const container = el('div')
+    renderUpdateBanner(container)
 
     switch (view.kind) {
         case 'loading': {
@@ -760,6 +913,7 @@ function render(): void {
             renderHeader(container, 'Entsperren', false)
             const content = el('div', { className: 'content' })
             renderErrorBanner(content)
+            renderBiometricUnlockButton(content)
             renderPasswordForm(content, {
                 title: 'Tresor ist gesperrt.',
                 confirm: false,
@@ -806,6 +960,14 @@ function render(): void {
             const content = el('div', { className: 'content' })
             renderErrorBanner(content)
             renderPasskeys(content)
+            container.append(content)
+            break
+        }
+        case 'biometric_setup': {
+            renderHeader(container, 'Biometrische Entsperrung', true)
+            const content = el('div', { className: 'content' })
+            renderErrorBanner(content)
+            renderBiometricSetup(content)
             container.append(content)
             break
         }

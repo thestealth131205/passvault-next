@@ -18,6 +18,7 @@ import type {
     VaultItemSummary,
 } from '@/shared/messages'
 import { parseImportCsv, type ImportRowResult } from '@/import/mapping'
+import { loadUpdateStatus, RELEASES_URL, type UpdateStatus } from '@/shared/updateCheck'
 
 /**
  * Optionsseite: Nextcloud-Server-URL + Zugangsdaten (Benutzername + App-Passwort) konfigurieren,
@@ -491,6 +492,68 @@ function renderImportSection(app: HTMLElement): void {
     app.append(section)
 }
 
+/**
+ * Zeigt die installierte Version, das Ergebnis der letzten automatischen Prüfung (siehe
+ * `src/shared/updateCheck.ts` und den `UPDATE_CHECK_ALARM_NAME`-Alarm in `src/background/
+ * index.ts`) und einen Knopf zum sofortigen erneuten Prüfen. Ein echtes automatisches
+ * Nachinstallieren ist für eine manuell aus einer GitHub-Release-ZIP geladene Erweiterung nicht
+ * möglich — "Update-Möglichkeit" heißt hier: zuverlässig erkennen und mit einem Klick zur
+ * Release-Seite verzweigen, von der aus die neue ZIP geladen und die Erweiterung neu geladen wird.
+ */
+async function renderUpdateSection(app: HTMLElement): Promise<void> {
+    const section = el('section')
+    section.append(el('h2', { text: 'Updates' }))
+
+    const status = await loadUpdateStatus()
+    const body = el('div')
+    section.append(body)
+    app.append(section)
+
+    function renderBody(current: UpdateStatus): void {
+        while (body.firstChild) body.removeChild(body.firstChild)
+
+        body.append(el('p', { text: `Installierte Version: ${current.installedVersion}` }))
+        if (current.checkedAt) {
+            const checked = new Date(current.checkedAt).toLocaleString('de-DE')
+            body.append(el('p', { className: 'hint', text: `Zuletzt geprüft: ${checked}` }))
+        } else {
+            body.append(el('p', { className: 'hint', text: 'Noch nicht geprüft.' }))
+        }
+        if (current.lastError) {
+            body.append(el('p', { className: 'hint', text: `Letzte Prüfung fehlgeschlagen: ${current.lastError}` }))
+        }
+
+        if (current.updateAvailable && current.latestVersion) {
+            body.append(el('p', { text: `Update verfügbar: ${current.latestVersion}` }))
+            const link = el('a', { className: 'link', text: 'Release-Seite öffnen (ZIP herunterladen)' })
+            link.addEventListener('click', () => chrome.tabs.create({ url: RELEASES_URL }))
+            body.append(link)
+            body.append(
+                el('div', {
+                    className: 'hint',
+                    text: 'Diese Erweiterung wird manuell aus einer GitHub-Release-ZIP installiert, ein automatisches Nachinstallieren ist dafür nicht möglich. Nach dem Herunterladen die alte Erweiterung in den Browser-Einstellungen entfernen und die neue ZIP erneut als entpackte Erweiterung laden.',
+                }),
+            )
+        } else {
+            body.append(el('p', { text: 'Du nutzt die neueste Version.' }))
+        }
+
+        const checkButton = el('button', { className: 'secondary', text: 'Jetzt nach Updates suchen', attrs: { type: 'button', style: 'margin-top: 8px;' } })
+        checkButton.addEventListener('click', async () => {
+            checkButton.disabled = true
+            try {
+                const fresh = await sendToBackground<UpdateStatus>({ type: 'CHECK_FOR_UPDATE' })
+                renderBody(fresh)
+            } finally {
+                checkButton.disabled = false
+            }
+        })
+        body.append(checkButton)
+    }
+
+    renderBody(status)
+}
+
 async function render(): Promise<void> {
     if (!app) return
     while (app.firstChild) app.removeChild(app.firstChild)
@@ -654,6 +717,9 @@ async function render(): Promise<void> {
     })
 
     app.append(alwaysOfferSection)
+
+    // --- Updates ---------------------------------------------------------------
+    await renderUpdateSection(app)
 
     // --- Passkeys (bewusst nicht implementiert) ------------------------------
     const passkeySection = el('section')

@@ -1,6 +1,7 @@
 import type { ItemPlaintext } from '@/crypto/constants'
 import type { AttachmentMetaDto } from '@/api/types'
 import type { PasskeyMetadataForRp } from '@/background/passkeySession'
+import type { UpdateStatus } from '@/shared/updateCheck'
 
 /**
  * `chrome.runtime`-Messaging-Vertrag zwischen Popup, Options-Seite, Content-Scripts und dem
@@ -61,6 +62,8 @@ export type BackgroundRequest =
     | { type: 'PASSKEY_CREATE'; rpId: string; userHandleB64u: string; userName: string; userDisplayName: string; excludeCredentialIds: string[] }
     | { type: 'PASSKEY_SIGN'; credentialIdB64u: string; clientDataHashB64u: string }
     | { type: 'PASSKEY_DELETE'; credentialIdB64u: string }
+    | { type: 'GET_UPDATE_STATUS' }
+    | { type: 'CHECK_FOR_UPDATE' }
 
 /** Generische Response-Hülle: entweder Erfolg mit Daten, oder ein maschinenlesbarer Fehler-Code. */
 export type BackgroundResponse<T = unknown> =
@@ -70,6 +73,7 @@ export type BackgroundResponse<T = unknown> =
 /** Nachrichten vom Hintergrund-Service-Worker an Popup/Content-Scripts (z. B. Broadcast bei Sperrung). */
 export type BackgroundBroadcast =
     | { type: 'SESSION_STATUS_CHANGED'; status: SessionStatusPayload }
+    | { type: 'UPDATE_STATUS_CHANGED'; status: UpdateStatus }
 
 export interface PendingSaveCredentials {
     hostname: string
