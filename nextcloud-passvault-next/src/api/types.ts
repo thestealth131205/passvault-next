@@ -75,6 +75,18 @@ export interface AttachmentDto extends AttachmentMetaDto {
     blob: string
 }
 
+/** Sync-Objekt eines echten WebAuthn-Passkeys (Abschnitt 12.3.2) — `blob` ist das vom Client verschlüsselte JSON-Objekt. */
+export interface PasskeyDto {
+    credentialId: string
+    rpId: string
+    blob: string
+    revision: number
+    deviceId: string
+    deleted: boolean
+    createdAt: number
+    updatedAt: number
+}
+
 export interface ApiErrorBody {
     error: string
     message?: string

@@ -60,6 +60,14 @@
                         <NcIconSvgWrapper :path="mdiContentDuplicate" />
                     </template>
                 </NcAppNavigationItem>
+                <NcAppNavigationItem
+                    name="Passkeys"
+                    :active="mainView === 'passkeys'"
+                    @click="openPasskeys">
+                    <template #icon>
+                        <NcIconSvgWrapper :path="mdiKeyVariant" />
+                    </template>
+                </NcAppNavigationItem>
             </template>
 
             <template #footer>
@@ -105,6 +113,15 @@
                     Neu prüfen
                 </NcButton>
                 <NcButton
+                    v-if="mainView === 'passkeys'"
+                    variant="secondary"
+                    @click="passkeysViewRef?.reload()">
+                    <template #icon>
+                        <NcIconSvgWrapper :path="mdiRefresh" />
+                    </template>
+                    Neu laden
+                </NcButton>
+                <NcButton
                     v-if="mainView === 'items' && !selectionMode"
                     variant="secondary"
                     :disabled="activeItemEntries.length === 0"
@@ -137,6 +154,7 @@
             </div>
 
             <DuplicatesView v-if="mainView === 'duplicates'" :loading="duplicatesLoading" />
+            <PasskeysView v-else-if="mainView === 'passkeys'" ref="passkeysViewRef" />
 
             <template v-else>
             <div v-if="selectionMode" class="passvault-main__selection">
@@ -236,6 +254,7 @@ import {
     mdiContentDuplicate,
     mdiDelete,
     mdiFormatListBulleted,
+    mdiKeyVariant,
     mdiLock,
     mdiLockReset,
     mdiPencil,
@@ -264,6 +283,7 @@ import DuplicatesView from '../components/DuplicatesView.vue'
 import ImportDialog from '../components/ImportDialog.vue'
 import ItemCard from '../components/ItemCard.vue'
 import ItemEditorDialog from '../components/ItemEditorDialog.vue'
+import PasskeysView from '../components/PasskeysView.vue'
 import VaultNameDialog from '../components/VaultNameDialog.vue'
 import {
     ITEM_CATEGORIES,
@@ -293,9 +313,10 @@ const activeCategory = ref<ItemCategory | 'all'>('all')
 const vaultNameDialog = ref<{ mode: 'create' | 'rename'; vaultId: string | null; initialName: string } | null>(null)
 const editorTimestamps = ref<ItemTimestamps | null>(null)
 
-/** Hauptbereich: Eintragsliste oder Dubletten-Ansicht (Abschnitt 18.3). */
-const mainView = ref<'items' | 'duplicates'>('items')
+/** Hauptbereich: Eintragsliste, Dubletten- oder Passkeys-Ansicht (Abschnitt 18.3). */
+const mainView = ref<'items' | 'duplicates' | 'passkeys'>('items')
 const duplicatesLoading = ref(false)
+const passkeysViewRef = ref<InstanceType<typeof PasskeysView> | null>(null)
 
 /** Auswahl-Modus fürs Sammel-Löschen (Abschnitt 18.2). */
 const selectionMode = ref(false)
@@ -349,6 +370,9 @@ const headerTitle = computed(() => {
     if (mainView.value === 'duplicates') {
         return 'Doppelte Einträge'
     }
+    if (mainView.value === 'passkeys') {
+        return 'Passkeys'
+    }
     const vaultName = vaultStore.activeVaultId ? vaultStore.vaultDisplayName(vaultStore.activeVaultId) : 'PassVault'
     return activeCategory.value === 'all' ? vaultName : `${vaultName} · ${ITEM_CATEGORY_LABELS[activeCategory.value]}`
 })
@@ -395,6 +419,12 @@ async function openDuplicates(): Promise<void> {
     } finally {
         duplicatesLoading.value = false
     }
+}
+
+function openPasskeys(): void {
+    errorMessage.value = ''
+    stopSelection()
+    mainView.value = 'passkeys'
 }
 
 function startSelection(): void {
