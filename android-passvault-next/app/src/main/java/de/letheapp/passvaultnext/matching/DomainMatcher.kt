@@ -101,6 +101,31 @@ object DomainMatcher {
         return baseDomain(normalized)
     }
 
+    /**
+     * Schlüssel für die Dubletten-Erkennung (Abschnitt 18.3) — identisch zu `itemSiteKey` in der
+     * Browser-Erweiterung (`src/matching/domain.ts`): Apps über die abgeleitete Domain, Webseiten
+     * über die Basis-Domain (Fallback: voller Host, falls keine Basis-Domain bestimmbar), URL-lose
+     * Einträge über den Titel, sofern er wie eine Domain aussieht. `null`, wenn sich keine Seite
+     * bestimmen lässt (dann greift der Titel/Benutzername-Fallback in [de.letheapp.passvaultnext.items.DuplicateFinder]).
+     */
+    fun siteKeyOf(item: ItemPlaintext): String? = siteKeyOf(item.url, item.title)
+
+    fun siteKeyOf(itemUrl: String, itemTitle: String): String? {
+        val raw = itemUrl.trim().lowercase()
+        if (raw.startsWith(ItemCategory.ANDROID_APP_URL_PREFIX) || raw.startsWith(ItemCategory.GOOGLE_ANDROID_URL_PREFIX)) {
+            val packageName = ItemCategory.androidPackageFromUrl(raw) ?: return null
+            return packageDomain(packageName) ?: "app:$packageName"
+        }
+        if (raw.isNotEmpty()) {
+            val host = hostOf(raw) ?: return null
+            return if (isIpOrLocal(host)) host else (baseDomain(host) ?: host)
+        }
+        val title = itemTitle.trim().lowercase()
+        if (title.isEmpty() || title.any { it.isWhitespace() } || !title.contains('.')) return null
+        val titleHost = hostOf(title) ?: return null
+        return if (isIpOrLocal(titleHost)) titleHost else baseDomain(titleHost)
+    }
+
     private fun matchesAppEntry(itemPackage: String, target: MatchTarget): Boolean = when (target) {
         is MatchTarget.App -> {
             val targetPackage = target.packageName.lowercase()

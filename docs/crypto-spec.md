@@ -842,8 +842,9 @@ einer Bestätigung mit Anzahl; auch das Löschen eines einzelnen Eintrags fragt 
 
 ### 18.3 Dubletten-Erkennung
 
-Rein clientseitig über die entschlüsselten Einträge **aller** Tresore (Nextcloud-Frontend,
-„Doppelte Einträge"). Unabhängig davon, woher ein Eintrag stammt (CSV-Import, Android-App,
+Rein clientseitig über die entschlüsselten Einträge **aller** Tresore — im Nextcloud-Frontend unter
+„Doppelte Einträge", in Android im ⋮-Menü der Eintragsliste (`items/DuplicateFinder.kt`, 1:1-Port
+derselben Logik). Unabhängig davon, woher ein Eintrag stammt (CSV-Import, Android-App,
 Browser-Erweiterung, Web-Oberfläche). Zwei Einträge sind doppelt, wenn ihr Schlüssel gleich ist:
 
 | Kategorie | Schlüssel |
@@ -869,6 +870,25 @@ neuesten; der Bestätigungsdialog warnt, falls bei einer Gruppe alle Einträge a
 Browser-Erweiterung legt keinen zweiten Eintrag an, wenn es für die Seite/App (Abschnitt 17)
 schon einen Login mit demselben Benutzernamen gibt: Bei gleichem Passwort passiert nichts, sonst
 wird das Passwort des neuesten passenden Eintrags aktualisiert.
+
+### 18.4 Manueller Sync (Android)
+
+Android ist server-first: ein in der App angelegter oder geänderter Eintrag/Tresor/Passkey wird
+immer sofort beim Speichern an den Server geschickt, es gibt keinen dauerhaften „nur lokal,
+noch nicht hochgeladen"-Bestand — mit einer Ausnahme, der lokalen CSV-Import-Warteschlange
+(Abschnitt 18.1 nahestehend, `data/local/PendingImportItemEntity.kt`), die einen
+Verbindungsabbruch während des Imports überlebt.
+
+Der „Synchronisieren"-Bildschirm im ⋮-Menü der Eintragsliste bietet deshalb zwei Knöpfe:
+
+- **„Vom Server laden"**: ruft `VaultRepository.refreshAllVaults()` und `PasskeyRepository.sync()`
+  erneut auf. Beide ersetzen den lokalen Stand ausschließlich über die vom Server gelieferte
+  `itemId`/`credentialId` als Schlüssel — es entstehen nie Dubletten, weil der Server die einzige
+  Quelle der Wahrheit ist.
+- **„Zum Server hochladen"**: führt `ImportQueueDrainer.drain(...)` aus — dieselbe Logik wie der
+  netzabhängige Hintergrundlauf (`ImportSyncWorker`), nur synchron mit sichtbarem Ergebnis. Über
+  `createItemForVault` (idempotent, Abschnitt 8) legt ein erneuter Lauf nichts doppelt an. Ist
+  gerade nichts in der Warteschlange, ist der Knopf deaktiviert.
 
 ## 19. Zwei-Faktor-Codes (TOTP)
 

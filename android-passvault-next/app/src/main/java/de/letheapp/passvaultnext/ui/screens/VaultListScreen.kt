@@ -90,6 +90,8 @@ fun VaultListScreen(
     onOpenChangePassword: () -> Unit,
     onOpenImport: () -> Unit,
     onOpenExport: () -> Unit,
+    onOpenSync: () -> Unit,
+    onOpenDuplicates: () -> Unit,
     passkeys: List<PasskeySummary> = emptyList(),
     onDeletePasskey: suspend (credentialIdB64u: String) -> Unit = {},
     initialCategory: ItemCategory? = null,
@@ -237,6 +239,20 @@ fun VaultListScreen(
                             onClick = {
                                 overflowMenuExpanded = false
                                 onOpenChangePassword()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Synchronisieren") },
+                            onClick = {
+                                overflowMenuExpanded = false
+                                onOpenSync()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Doppelte Einträge") },
+                            onClick = {
+                                overflowMenuExpanded = false
+                                onOpenDuplicates()
                             },
                         )
                     }

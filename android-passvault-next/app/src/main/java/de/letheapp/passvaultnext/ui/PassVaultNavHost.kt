@@ -24,8 +24,13 @@ import de.letheapp.passvaultnext.data.ExportFileWriter
 import de.letheapp.passvaultnext.data.PasskeyRepository
 import de.letheapp.passvaultnext.data.SessionState
 import de.letheapp.passvaultnext.data.SessionStatus
+import de.letheapp.passvaultnext.data.local.PassVaultLocalDatabase
+import de.letheapp.passvaultnext.importer.ImportQueueDrainer
+import de.letheapp.passvaultnext.items.DuplicateEntry
+import de.letheapp.passvaultnext.items.DuplicateFinder
 import de.letheapp.passvaultnext.ui.screens.AddressListScreen
 import de.letheapp.passvaultnext.ui.screens.ChangePasswordScreen
+import de.letheapp.passvaultnext.ui.screens.DuplicatesScreen
 import de.letheapp.passvaultnext.ui.screens.ErrorScreen
 import de.letheapp.passvaultnext.ui.screens.ExportScreen
 import de.letheapp.passvaultnext.ui.screens.ImportScreen
@@ -34,6 +39,7 @@ import de.letheapp.passvaultnext.ui.screens.ItemEditorScreen
 import de.letheapp.passvaultnext.ui.screens.OverviewScreen
 import de.letheapp.passvaultnext.ui.screens.RegisterScreen
 import de.letheapp.passvaultnext.ui.screens.ServerSetupScreen
+import de.letheapp.passvaultnext.ui.screens.SyncScreen
 import de.letheapp.passvaultnext.ui.screens.TotpCodesScreen
 import de.letheapp.passvaultnext.ui.screens.TotpSetupScreen
 import de.letheapp.passvaultnext.ui.screens.UnlockScreen
@@ -50,6 +56,8 @@ private const val ROUTE_CHANGE_PASSWORD = "change_password"
 private const val ROUTE_ITEM_EDITOR = "item_editor/{itemId}?category={category}"
 private const val ROUTE_IMPORT = "import"
 private const val ROUTE_EXPORT = "export"
+private const val ROUTE_SYNC = "sync"
+private const val ROUTE_DUPLICATES = "duplicates"
 private const val ROUTE_TOTP_SETUP_BASE = "totp_setup"
 private const val ROUTE_TOTP_SETUP = "$ROUTE_TOTP_SETUP_BASE?secret={secret}"
 private const val NEW_ITEM_MARKER = "__new__"
@@ -305,6 +313,8 @@ fun PassVaultNavHost(
                 onOpenChangePassword = { navController.navigate(ROUTE_CHANGE_PASSWORD) },
                 onOpenImport = { navController.navigate(ROUTE_IMPORT) },
                 onOpenExport = { navController.navigate(ROUTE_EXPORT) },
+                onOpenSync = { navController.navigate(ROUTE_SYNC) },
+                onOpenDuplicates = { navController.navigate(ROUTE_DUPLICATES) },
                 passkeys = passkeyState.credentials,
                 onDeletePasskey = { credentialId ->
                     passkeyRepository?.deleteCredential(credentialId)
@@ -364,6 +374,58 @@ fun PassVaultNavHost(
                 onExport = { vaultRepository.exportAllItemsAsCsv() },
                 onWriteFile = { csv -> ExportFileWriter.writeExportCsv(context, csv) },
                 onCancel = { navController.popBackStack() },
+            )
+        }
+
+        composable(ROUTE_SYNC) {
+            val vaultRepository = app.vaultRepository
+            val session = app.sessionManager
+            if (session == null || vaultRepository == null) {
+                LaunchedEffect(Unit) { navController.navigate(ROUTE_SERVER_SETUP) { popUpTo(0) } }
+                return@composable
+            }
+            val context = LocalContext.current
+            val pendingPushCount by remember {
+                PassVaultLocalDatabase.getInstance(context).pendingImportItemDao().observeTotalPendingCount()
+            }.collectAsState(initial = 0)
+
+            SyncScreen(
+                pendingPushCount = pendingPushCount,
+                onBack = { navController.popBackStack() },
+                onPull = {
+                    vaultRepository.refreshAllVaults()
+                    app.passkeyRepository?.sync()
+                },
+                onPush = { ImportQueueDrainer.drain(context, vaultRepository, session) },
+            )
+        }
+
+        composable(ROUTE_DUPLICATES) {
+            val vaultRepository = app.vaultRepository ?: return@composable
+            var loading by remember { mutableStateOf(true) }
+            val vaultState by vaultRepository.state.collectAsState()
+            LaunchedEffect(Unit) {
+                runCatching { vaultRepository.refreshAllVaults() }
+                loading = false
+            }
+            val groups = remember(vaultState) {
+                val entries = vaultState.decryptedItems.map { (itemId, item) ->
+                    DuplicateEntry(
+                        itemId = itemId,
+                        vaultId = vaultState.vaultIdOf(itemId) ?: "",
+                        item = item,
+                        timestamps = vaultState.timestampsOf(itemId),
+                    )
+                }
+                DuplicateFinder.findDuplicateGroups(entries)
+            }
+
+            DuplicatesScreen(
+                loading = loading,
+                groups = groups,
+                vaultDisplayName = { vaultId -> vaultState.displayName(vaultId) },
+                onBack = { navController.popBackStack() },
+                onDeleteItems = { ids -> for (id in ids) vaultRepository.deleteItem(id) },
             )
         }
 
