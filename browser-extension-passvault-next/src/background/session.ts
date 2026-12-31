@@ -28,6 +28,18 @@ import { randomId } from '@/crypto/random'
 import type { ServerCredentials } from '@/shared/settings'
 import type { DownloadedAttachment, SessionStatus, SessionStatusPayload, VaultItemSummary } from '@/shared/messages'
 import { PasskeySession, type CreatedPasskeyResult, type PasskeyAssertionResult, type PasskeyMetadataForRp } from './passkeySession'
+import type { PasskeyVaultHeader } from '@/crypto/passkeyVaultCodec'
+
+/** Siehe {@link Session.exportPersistableKeys} — Abschnitt 22 der Krypto-Spezifikation. */
+export interface PersistedSessionKeys {
+    userId: string
+    userSaltB64: string
+    kdfParams: KdfParams
+    askB64: string
+    activeVaultId: string | null
+    vaultKeys: Record<string, string>
+    passkey: { mekB64: string; header: PasskeyVaultHeader } | null
+}
 
 /**
  * Hält den gesamten PassVault-Sitzungszustand inklusive des nach Entsperren entschlüsselten
@@ -90,14 +102,61 @@ export class Session {
         return this.data.status === 'unlocked' && this.data.ask !== null
     }
 
-    statusPayload(autoLockMinutes: number): SessionStatusPayload {
+    statusPayload(): SessionStatusPayload {
         return {
             status: this.data.status,
             userId: this.data.userId,
             activeVaultId: this.data.activeVaultId,
             vaultIds: this.data.vaults.map((v) => v.vaultId),
-            autoLockMinutes,
             errorMessage: this.data.errorMessage ?? undefined,
+        }
+    }
+
+    /**
+     * Abschnitt 22: Schlüsselmaterial einer entsperrten Session für `chrome.storage.session`
+     * (von Chrome selbst verwaltetes, nie auf Platte geschriebenes Speicherareal, das — anders als
+     * der Prozessspeicher des Service Workers selbst — dessen jederzeit mögliche Terminierung durch
+     * Chrome überlebt, aber beim Schließen des Browsers verworfen wird). Liefert `null`, solange
+     * nicht entsperrt, insbesondere direkt nach `lock()`.
+     */
+    exportPersistableKeys(): PersistedSessionKeys | null {
+        if (!this.isUnlocked || !this.data.userId || !this.data.userSalt || !this.data.kdfParams || !this.data.ask) {
+            return null
+        }
+        const vaultKeys: Record<string, string> = {}
+        for (const [vaultId, vk] of this.data.vaultKeys) vaultKeys[vaultId] = bytesToBase64(vk)
+        return {
+            userId: this.data.userId,
+            userSaltB64: bytesToBase64(this.data.userSalt),
+            kdfParams: this.data.kdfParams,
+            askB64: bytesToBase64(this.data.ask),
+            activeVaultId: this.data.activeVaultId,
+            vaultKeys,
+            passkey: this.passkeys?.exportKeyMaterial() ?? null,
+        }
+    }
+
+    /**
+     * Gegenstück zu {@link exportPersistableKeys}: stellt eine zuvor entsperrte Session wieder her,
+     * ohne das Master-Passwort erneut abzufragen — der Nutzer muss sich laut Vorgabe nur nach einem
+     * manuellen `lock()` wieder entsperren, nicht nach jedem Neustart des Service Workers.
+     */
+    async restoreFromPersisted(persisted: PersistedSessionKeys, credentials: ServerCredentials, deviceId: string): Promise<void> {
+        this.api = new PassVaultApiClient(credentials)
+        this.passkeys = new PasskeySession(this.api, deviceId)
+
+        this.data.userId = persisted.userId
+        this.data.userSalt = base64ToBytes(persisted.userSaltB64)
+        this.data.kdfParams = persisted.kdfParams
+        this.data.ask = base64ToBytes(persisted.askB64)
+        this.data.vaultKeys = new Map(Object.entries(persisted.vaultKeys).map(([vaultId, b64]) => [vaultId, base64ToBytes(b64)]))
+        this.data.status = 'unlocked'
+        this.data.errorMessage = null
+
+        await this.loadVaults()
+
+        if (persisted.passkey) {
+            await this.passkeys.restoreKeyMaterial(persisted.passkey.mekB64, persisted.passkey.header)
         }
     }
 

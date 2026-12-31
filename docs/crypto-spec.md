@@ -1027,3 +1027,44 @@ WebAuthn-`prf`-Extension (CTAP2 `hmac-secret`), die von Plattform-Authenticators
 - **Entfernen der Server-Verbindung** (`clearCredentials()`) löscht die biometrische Entsperrung
   mit, da ihre AAD an die `userId` gebunden ist und der Envelope ohne passende Verbindung ohnehin
   nutzlos wäre.
+
+## 22. Dauerhafte Entsperrung (Browser-Erweiterung)
+
+Pendant zu Abschnitt 16 (Android): Ohne diesen Abschnitt verliert die Erweiterung ihren
+entsperrten Zustand jedes Mal, wenn Chrome den MV3-Hintergrund-Service-Worker nach kurzer
+Inaktivität beendet (üblich bereits nach ca. 30 Sekunden ohne offene Nachricht) — der Nutzer müsste
+dann bei praktisch jedem erneuten Öffnen des Popups das Master-Passwort neu eingeben, obwohl er
+den Tresor nie bewusst gesperrt hat.
+
+- **Kein automatisches Sperren mehr nach Inaktivität.** Es gibt keinen Auto-Lock-Timer und keine
+  entsprechende Einstellung mehr. Einmal entsperrt, bleibt der Tresor entsperrt, bis der Nutzer im
+  Popup auf **„Sperren"** tippt oder der Browser vollständig beendet wird.
+- **Speicherort:** `chrome.storage.session` (`src/background/sessionPersistence.ts`) — ein von
+  Chrome selbst verwaltetes, ausschließlich im Arbeitsspeicher gehaltenes Speicherareal, das nie
+  auf die Festplatte geschrieben wird und beim vollständigen Schließen des Browsers automatisch
+  geleert wird. Anders als `chrome.storage.local` übersteht es aber einen Neustart des
+  Service Workers — genau die Eigenschaft, die hier gebraucht wird.
+- **Was gespiegelt wird:** `ASK`, die entschlüsselten `VK`s aller Tresore des Kontos, die
+  `activeVaultId` sowie — falls initialisiert — der Passkey-`MEK` samt Vault-Header (Abschnitt
+  12.2–12.3). **Nicht** gespiegelt werden das Master-Passwort selbst oder `MK`/`AK`/`AWK` — diese
+  werden wie bisher nach Abschluss der Schlüsselableitung sofort verworfen (Abschnitt 11).
+- **Wiederherstellung:** Startet der Service Worker neu, liest `initializeFromSettings()` zuerst
+  den Speicher-Spiegel; passt der gespeicherte Benutzername zu den aktuell konfigurierten
+  Zugangsdaten, stellt `Session.restoreFromPersisted()` ASK/VK/MEK direkt wieder her — ohne erneute
+  Argon2id-Ableitung und ohne dass der Nutzer das Master-Passwort erneut eingibt. Schlägt das fehl
+  (z. B. Server nicht erreichbar), fällt die Erweiterung auf den normalen gesperrten Start zurück.
+- **Aktualisiert wird nach jeder erfolgreich verarbeiteten Hintergrund-Nachricht** (`
+  syncPersistedSession()` in `background/index.ts`), nicht nur beim Entsperren selbst — das deckt
+  auch Schlüsseländerungen während einer laufenden Session ab (z. B. VK-Rotation bei einer
+  Passwort-Änderung) und sorgt beim expliziten Sperren (`LOCK`) sowie beim Entfernen der
+  Server-Verbindung dafür, dass der Spiegel sofort wieder gelöscht wird.
+- **Einstellungsänderungen sperren nicht mehr versehentlich mit:** Vorher löste jede Änderung an
+  `ExtensionSettings` (z. B. „Passwörter immer bereitstellen" umschalten) ein erneutes
+  `Session.configure()` aus, was den entsperrten Zustand ungewollt zurücksetzte. Jetzt wird nur bei
+  tatsächlich geänderten Server-Zugangsdaten neu konfiguriert.
+- **Sicherheitsabwägung** (wie bei Android Abschnitt 16.3): Wer physischen Zugriff auf ein Gerät
+  mit entsperrtem, laufendem Browser-Profil hat, kommt an die Tresor-Einträge, ohne das
+  Master-Passwort zu kennen. Der Server sieht dadurch nichts zusätzlich — das Schlüsselmaterial
+  verlässt zu keinem Zeitpunkt den Rechner des Nutzers. Die biometrische Entsperrung (Abschnitt 21)
+  bleibt davon unberührt: Sie schützt weiterhin die *erste* Entsperrung nach einem manuellen Sperren
+  oder Browser-Neustart, nicht den danach dauerhaft entsperrten Zustand.

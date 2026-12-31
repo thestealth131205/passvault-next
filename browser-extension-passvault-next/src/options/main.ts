@@ -1,11 +1,7 @@
 import {
-    DEFAULT_AUTO_LOCK_MINUTES,
-    MAX_AUTO_LOCK_MINUTES,
-    MIN_AUTO_LOCK_MINUTES,
     clearCredentials,
     loadSettings,
     saveAlwaysOfferPasswords,
-    saveAutoLockMinutes,
     saveCredentials,
     type ServerCredentials,
 } from '@/shared/settings'
@@ -639,47 +635,14 @@ async function render(): Promise<void> {
 
     app.append(connectionSection)
 
-    // --- Auto-Lock -----------------------------------------------------------
+    // --- Sperren -----------------------------------------------------------
     const lockSection = el('section')
-    lockSection.append(el('h2', { text: 'Auto-Lock' }))
-
-    const lockForm = el('form')
-    const lockField = el('div', { className: 'field' })
-    lockField.append(el('label', { text: 'Tresor automatisch sperren nach (Minuten)' }))
-    const lockInput = el('input', {
-        attrs: {
-            type: 'number',
-            min: String(MIN_AUTO_LOCK_MINUTES),
-            max: String(MAX_AUTO_LOCK_MINUTES),
-        },
-    })
-    lockInput.value = String(settings.autoLockMinutes || DEFAULT_AUTO_LOCK_MINUTES)
-    lockField.append(lockInput)
-    lockField.append(
-        el('div', {
-            className: 'hint',
-            text: `Zwischen ${MIN_AUTO_LOCK_MINUTES} und ${MAX_AUTO_LOCK_MINUTES} Minuten Inaktivität. Beim Sperren wird das gesamte entschlüsselte Schlüsselmaterial aus dem Speicher des Hintergrund-Prozesses entfernt (docs/crypto-spec.md Abschnitt 11), nicht nur eine UI-Markierung gesetzt.`,
+    lockSection.append(el('h2', { text: 'Sperren' }))
+    lockSection.append(
+        el('p', {
+            text: 'Der Tresor bleibt nach dem Entsperren dauerhaft entsperrt, auch über einen Neustart des Hintergrund-Prozesses hinweg — es gibt keine automatische Sperre nach Inaktivität mehr (Abschnitt 22 der Krypto-Spezifikation). Erneut entsperren musst du dich erst wieder, nachdem du im Popup auf "Sperren" getippt oder den Browser beendet hast.',
         }),
     )
-    lockForm.append(lockField)
-
-    const lockSaveButton = el('button', { text: 'Auto-Lock-Timeout speichern', attrs: { type: 'submit' } })
-    lockForm.append(lockSaveButton)
-
-    lockForm.addEventListener('submit', async (event) => {
-        event.preventDefault()
-        const minutes = Number(lockInput.value)
-        if (!Number.isFinite(minutes)) {
-            banner = { kind: 'error', message: 'Bitte eine gültige Minutenzahl eingeben.' }
-            await render()
-            return
-        }
-        await saveAutoLockMinutes(minutes)
-        banner = { kind: 'success', message: 'Auto-Lock-Timeout gespeichert.' }
-        await render()
-    })
-
-    lockSection.append(lockForm)
     app.append(lockSection)
 
     // --- Passwörter immer bereitstellen (Abschnitt 14) ------------------------

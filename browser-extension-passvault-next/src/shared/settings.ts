@@ -20,7 +20,6 @@ export interface ServerCredentials {
 
 export interface ExtensionSettings {
     credentials: ServerCredentials | null
-    autoLockMinutes: number
     /**
      * Abschnitt 12.3.2/12.4: `device_id` zur Konfliktauflösung beim Passkey-Sync (`sync_meta.
      * device_id`) — rein lokal erzeugte, nicht-geheime Kennung dieser Browser-Installation, einmalig
@@ -47,9 +46,6 @@ export interface ExtensionSettings {
 }
 
 const STORAGE_KEY = 'passvault_next_settings'
-export const DEFAULT_AUTO_LOCK_MINUTES = 5
-export const MIN_AUTO_LOCK_MINUTES = 1
-export const MAX_AUTO_LOCK_MINUTES = 60
 
 function generateDeviceId(): string {
     return `browser-ext-${crypto.randomUUID()}`
@@ -57,7 +53,6 @@ function generateDeviceId(): string {
 
 const DEFAULT_SETTINGS: ExtensionSettings = {
     credentials: null,
-    autoLockMinutes: DEFAULT_AUTO_LOCK_MINUTES,
     deviceId: generateDeviceId(),
     alwaysOfferPasswords: false,
     biometricUnlock: null,
@@ -74,7 +69,6 @@ export async function loadSettings(): Promise<ExtensionSettings> {
     if (!value.deviceId) {
         const withDeviceId: ExtensionSettings = {
             credentials: value.credentials ?? null,
-            autoLockMinutes: value.autoLockMinutes ?? DEFAULT_AUTO_LOCK_MINUTES,
             deviceId: generateDeviceId(),
             alwaysOfferPasswords: value.alwaysOfferPasswords ?? false,
             biometricUnlock: value.biometricUnlock ?? null,
@@ -84,7 +78,6 @@ export async function loadSettings(): Promise<ExtensionSettings> {
     }
     return {
         credentials: value.credentials ?? null,
-        autoLockMinutes: value.autoLockMinutes ?? DEFAULT_AUTO_LOCK_MINUTES,
         deviceId: value.deviceId,
         alwaysOfferPasswords: value.alwaysOfferPasswords ?? false,
         biometricUnlock: value.biometricUnlock ?? null,
@@ -110,12 +103,6 @@ export async function clearCredentials(): Promise<void> {
 export async function saveBiometricUnlock(record: BiometricUnlockRecord | null): Promise<void> {
     const current = await loadSettings()
     await saveSettings({ ...current, biometricUnlock: record })
-}
-
-export async function saveAutoLockMinutes(minutes: number): Promise<void> {
-    const clamped = Math.min(MAX_AUTO_LOCK_MINUTES, Math.max(MIN_AUTO_LOCK_MINUTES, Math.round(minutes)))
-    const current = await loadSettings()
-    await saveSettings({ ...current, autoLockMinutes: clamped })
 }
 
 export async function saveAlwaysOfferPasswords(enabled: boolean): Promise<void> {

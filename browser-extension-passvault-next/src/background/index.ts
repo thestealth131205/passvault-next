@@ -1,4 +1,5 @@
 import { Session } from './session'
+import { clearPersistedSession, loadPersistedSession, savePersistedSession } from './sessionPersistence'
 import { ApiException } from '@/api/errors'
 import { generatePassword, DEFAULT_PASSWORD_OPTIONS } from '@/crypto/passwordGenerator'
 import { emptyItemPlaintext, isAutofillCandidate, type ItemPlaintext } from '@/crypto/constants'
@@ -23,17 +24,17 @@ import type {
  * Operationen und beantwortet `chrome.runtime`-Nachrichten von Popup, Optionsseite und
  * Content-Scripts.
  *
- * Auto-Lock (docs/crypto-spec.md Abschnitt 11): über `chrome.alarms`, NICHT über `setTimeout` —
- * ein MV3-Service-Worker wird von Chrome bei Inaktivität beendet, wodurch `setTimeout`-Timer
- * verloren gingen; `chrome.alarms` überlebt das (der Alarm feuert beim nächsten Aufwachen des
- * Workers auch dann, wenn der Worker zwischenzeitlich beendet wurde). Ein wiederkehrender
- * "Tick"-Alarm alle 30 Sekunden prüft, ob seit der letzten Nutzeraktivität das konfigurierte
- * Auto-Lock-Timeout überschritten wurde, und sperrt in diesem Fall sofort den kompletten
- * In-Memory-Schlüsselzustand (nicht nur eine UI-Markierung als "gesperrt").
+ * Dauerhafte Entsperrung (docs/crypto-spec.md Abschnitt 22): Es gibt keine automatische Sperre
+ * nach Inaktivität mehr — einmal entsperrt, bleibt der Tresor entsperrt, bis der Nutzer selbst auf
+ * "Sperren" tippt (oder der Browser komplett beendet wird). Ein MV3-Service-Worker kann von Chrome
+ * nach kurzer Inaktivität jederzeit beendet werden, was den Prozessspeicher der laufenden
+ * {@link Session} löschen würde — daher wird das entschlüsselte Schlüsselmaterial (ASK, VK je
+ * Tresor, Passkey-MEK) bei jeder entsperrten Anfrage zusätzlich nach `chrome.storage.session`
+ * gespiegelt (`sessionPersistence.ts`): ein von Chrome selbst verwaltetes, niemals auf Platte
+ * geschriebenes Speicherareal, das einen Neustart des Service Workers übersteht, aber beim
+ * Schließen des Browsers verworfen wird. Startet der Worker neu, wird dieser Spiegel zurückgelesen
+ * und die Session direkt wieder entsperrt, ganz ohne erneute Passworteingabe.
  */
-
-const TICK_ALARM_NAME = 'passvault-next-tick'
-const TICK_PERIOD_MINUTES = 0.5
 
 /**
  * Automatische Update-Prüfung (siehe `src/shared/updateCheck.ts`): Alle 6 Stunden sowie sofort
@@ -48,12 +49,10 @@ const UPDATE_CHECK_PERIOD_MINUTES = 360
 const session = new Session()
 let settings: ExtensionSettings = {
     credentials: null,
-    autoLockMinutes: 5,
     deviceId: 'uninitialized',
     alwaysOfferPasswords: false,
     biometricUnlock: null,
 }
-let lastActivityAt = Date.now()
 
 /**
  * Formular-Übermittlungen navigieren die Seite typischerweise weg, bevor ein Nutzer den
@@ -70,15 +69,28 @@ chrome.tabs.onRemoved.addListener((tabId) => {
     pendingSavesByTab.delete(tabId)
 })
 
+/**
+ * Versucht zuerst, eine zuvor entsperrte Session aus `chrome.storage.session` wiederherzustellen
+ * (Abschnitt 22) — gelingt das nicht (noch nie entsperrt, manuell gesperrt, Browser neu
+ * gestartet, oder der gespiegelte Account passt nicht mehr zu den aktuellen Zugangsdaten), fällt
+ * es auf den normalen gesperrten Start zurück.
+ */
 async function initializeFromSettings(): Promise<void> {
     settings = await loadSettings()
-    if (settings.credentials) {
-        await session.configure(settings.credentials, settings.deviceId)
-    }
-}
+    if (!settings.credentials) return
 
-function touchActivity(): void {
-    lastActivityAt = Date.now()
+    const persisted = await loadPersistedSession()
+    if (persisted && persisted.userId === settings.credentials.username) {
+        try {
+            await session.restoreFromPersisted(persisted, settings.credentials, settings.deviceId)
+            return
+        } catch {
+            // Wiederherstellung fehlgeschlagen (z. B. Server nicht erreichbar) — normal entsperrt neu starten.
+            await clearPersistedSession()
+        }
+    }
+
+    await session.configure(settings.credentials, settings.deviceId)
 }
 
 function broadcast(message: BackgroundBroadcast): void {
@@ -87,22 +99,21 @@ function broadcast(message: BackgroundBroadcast): void {
     })
 }
 
-chrome.alarms.create(TICK_ALARM_NAME, { periodInMinutes: TICK_PERIOD_MINUTES })
+/** Spiegelt den aktuellen Session-Zustand nach `chrome.storage.session` bzw. räumt ihn auf (Abschnitt 22). */
+async function syncPersistedSession(): Promise<void> {
+    if (!session.isUnlocked) {
+        await clearPersistedSession()
+        return
+    }
+    const keys = session.exportPersistableKeys()
+    if (keys) await savePersistedSession(keys)
+}
+
 chrome.alarms.create(UPDATE_CHECK_ALARM_NAME, { periodInMinutes: UPDATE_CHECK_PERIOD_MINUTES })
 
 chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === UPDATE_CHECK_ALARM_NAME) {
         void runUpdateCheck()
-        return
-    }
-    if (alarm.name !== TICK_ALARM_NAME) return
-    if (!session.isUnlocked) return
-
-    const idleMs = Date.now() - lastActivityAt
-    const timeoutMs = settings.autoLockMinutes * 60_000
-    if (idleMs >= timeoutMs) {
-        session.lock()
-        broadcast({ type: 'SESSION_STATUS_CHANGED', status: session.statusPayload(settings.autoLockMinutes) })
     }
 })
 
@@ -131,12 +142,28 @@ chrome.runtime.onInstalled.addListener(() => {
 // Terminierung durch Chrome) — daher zusätzlich direkt beim Laden des Moduls initialisieren.
 void initializeFromSettings()
 
+function credentialsEqual(a: ExtensionSettings['credentials'], b: ExtensionSettings['credentials']): boolean {
+    if (a === b) return true
+    if (!a || !b) return false
+    return a.serverBaseUrl === b.serverBaseUrl && a.username === b.username && a.appPassword === b.appPassword
+}
+
 onSettingsChanged((updated) => {
+    // Nur bei tatsächlich geänderten Zugangsdaten neu konfigurieren — andere Einstellungen
+    // (z. B. "Passwörter immer bereitstellen", Biometrie-Setup) dürfen eine bereits entsperrte
+    // Session laut Abschnitt 22 NICHT erneut sperren.
+    const previousCredentials = settings.credentials
     settings = updated
+    if (credentialsEqual(previousCredentials, updated.credentials)) return
+
     if (updated.credentials) {
-        void session.configure(updated.credentials, updated.deviceId).then(() => {
-            broadcast({ type: 'SESSION_STATUS_CHANGED', status: session.statusPayload(settings.autoLockMinutes) })
-        })
+        void clearPersistedSession()
+            .then(() => session.configure(updated.credentials!, updated.deviceId))
+            .then(() => broadcast({ type: 'SESSION_STATUS_CHANGED', status: session.statusPayload() }))
+    } else {
+        session.lock()
+        void clearPersistedSession()
+        broadcast({ type: 'SESSION_STATUS_CHANGED', status: session.statusPayload() })
     }
 })
 
@@ -159,19 +186,19 @@ async function handleRequest(request: BackgroundRequest, tabId: number | null, o
         }
 
         case 'GET_SESSION_STATUS':
-            return session.statusPayload(settings.autoLockMinutes)
+            return session.statusPayload()
 
         case 'REGISTER':
             await session.register(request.password)
-            return session.statusPayload(settings.autoLockMinutes)
+            return session.statusPayload()
 
         case 'UNLOCK':
             await session.unlock(request.password)
-            return session.statusPayload(settings.autoLockMinutes)
+            return session.statusPayload()
 
         case 'LOCK':
             session.lock()
-            return session.statusPayload(settings.autoLockMinutes)
+            return session.statusPayload()
 
         case 'CHANGE_PASSWORD':
             await session.changePassword(request.oldPassword, request.newPassword)
@@ -179,18 +206,18 @@ async function handleRequest(request: BackgroundRequest, tabId: number | null, o
 
         case 'LIST_VAULTS':
             await session.loadVaults()
-            return session.statusPayload(settings.autoLockMinutes)
+            return session.statusPayload()
 
         case 'SELECT_VAULT':
             await session.selectVault(request.vaultId)
-            return session.statusPayload(settings.autoLockMinutes)
+            return session.statusPayload()
 
         case 'CREATE_VAULT':
             return { vaultId: await session.createVault() }
 
         case 'DELETE_VAULT':
             await session.deleteVault(request.vaultId)
-            return session.statusPayload(settings.autoLockMinutes)
+            return session.statusPayload()
 
         case 'LIST_ACTIVE_VAULT_ITEMS':
             return session.listActiveVaultItems() satisfies VaultItemSummary[]
@@ -319,10 +346,12 @@ async function handleRequest(request: BackgroundRequest, tabId: number | null, o
 }
 
 chrome.runtime.onMessage.addListener((request: BackgroundRequest, sender, sendResponse) => {
-    touchActivity()
-
     handleRequest(request, sender.tab?.id ?? null, sender.origin ?? null)
-        .then((data) => {
+        .then(async (data) => {
+            // Nach jeder erfolgreichen Anfrage den persistierten Schlüsselstand aktuell halten
+            // (Abschnitt 22) — deckt Entsperren, Sperren und jede Schlüsseländerung (z. B.
+            // VK-Rotation) einheitlich ab, ohne an jeder einzelnen Stelle daran denken zu müssen.
+            await syncPersistedSession()
             const response: BackgroundResponse = { ok: true, data }
             sendResponse(response)
         })

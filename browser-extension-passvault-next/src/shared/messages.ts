@@ -18,7 +18,6 @@ export interface SessionStatusPayload {
     userId: string | null
     activeVaultId: string | null
     vaultIds: string[]
-    autoLockMinutes: number
     errorMessage?: string
 }
 

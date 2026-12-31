@@ -166,6 +166,26 @@ export class PasskeySession {
         this.syncCursor = 0
     }
 
+    /**
+     * Abschnitt 22 (dauerhafte Entsperrung): `MEK` + Header sind nach einmal erfolgter Ableitung
+     * reines Schlüsselmaterial ohne Bezug zum Master-Passwort — anders als beim initialen
+     * Entsperren braucht ein Wiederherstellen aus einer laufenden Session daher NICHT erneut das
+     * Klartext-Passwort, nur `MEK` und `header` selbst.
+     */
+    exportKeyMaterial(): { mekB64: string; header: PasskeyVaultHeader } | null {
+        if (!this.mek || !this.header) return null
+        return { mekB64: bytesToBase64(this.mek), header: this.header }
+    }
+
+    /** Pendant zu {@link exportKeyMaterial} — stellt `MEK`/Header wieder her und synchronisiert die Credential-Liste neu. */
+    async restoreKeyMaterial(mekB64: string, header: PasskeyVaultHeader): Promise<void> {
+        this.mek = base64ToBytes(mekB64)
+        this.header = header
+        this.credentials = new Map()
+        this.syncCursor = 0
+        await this.sync()
+    }
+
     private requireReady(): { mek: Uint8Array; header: PasskeyVaultHeader } {
         if (!this.mek || !this.header) {
             throw new Error('Passkey-Tresor ist nicht entsperrt.')
