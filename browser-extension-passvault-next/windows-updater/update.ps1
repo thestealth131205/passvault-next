@@ -59,7 +59,13 @@ if (Test-Path $TempExtract) {
 New-Item -ItemType Directory -Path $TempExtract | Out-Null
 
 Write-Info "Entpacke..."
-Expand-Archive -Path $TempZip -DestinationPath $TempExtract -Force
+# Bewusst kein Expand-Archive: Der Cmdlet hat einen bekannten Fehler mit
+# Zip-Dateien, die leere Verzeichnis-Einträge enthalten (wirft
+# "PathNotFound" aus Microsoft.PowerShell.Archive.psm1 beim Aufräumen
+# vor dem Überschreiben, obwohl der Zielordner hier schon leer ist).
+# .NET's ZipFile-Klasse hat diesen Fehler nicht.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::ExtractToDirectory($TempZip, $TempExtract)
 
 # ── Zielordner überschreiben (alte Dateien mit entfernen) ──
 Write-Info "Aktualisiere $TargetFolder ..."
