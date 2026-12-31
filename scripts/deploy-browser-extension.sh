@@ -56,6 +56,10 @@ mkdir -p "$LOCAL_TMP"
 log "Packe ZIP..."
 (cd "$EXT_DIR/dist" && zip -rq "$LOCAL_TMP/$ZIP_NAME" .)
 
+# Stabiler Alias unter fester URL, für den Windows-Updater (update.ps1) —
+# der kennt keine Versionsnummer und braucht immer denselben Dateinamen.
+cp "$LOCAL_TMP/$ZIP_NAME" "$LOCAL_TMP/passvault-next-browser-extension-latest.zip"
+
 # ── Landing-Page generieren ────────────────────────────────
 cat > "$LOCAL_TMP/index.html" <<EOF
 <!DOCTYPE html>
@@ -72,6 +76,10 @@ cat > "$LOCAL_TMP/index.html" <<EOF
 <code>chrome://extensions</code> → Entwicklermodus → „Entpackte Erweiterung laden" auswählen.</li>
 <li><a href="./unpacked/">unpacked/</a> — dieselbe Version bereits entpackt, falls direkt auf die
 Dateien zugegriffen werden soll (z. B. zum Nachladen auf einem anderen Gerät ohne erneutes Entzippen).</li>
+<li>Windows: <code>windows-updater/</code> im Git-Repo (bzw. als Teil jedes GitHub-Release-ZIPs)
+enthält <code>update.bat</code> — lädt automatisch diese aktuelle Version herunter und
+überschreibt den lokal installierten Erweiterungs-Ordner, damit der „Aktualisieren"-Button
+unter <code>chrome://extensions</code> wirklich die neue Version lädt.</li>
 </ul>
 </body>
 </html>
@@ -82,7 +90,7 @@ log "Lege Zielverzeichnis auf dem Server an..."
 $SSH "mkdir -p ${REMOTE_BASE}/unpacked"
 
 log "Lade ZIP + Landing-Page hoch..."
-$SCP "$LOCAL_TMP/$ZIP_NAME" "$LOCAL_TMP/index.html" "${SERVER_USER}@${SERVER_IP}:${REMOTE_BASE}/"
+$SCP "$LOCAL_TMP/$ZIP_NAME" "$LOCAL_TMP/passvault-next-browser-extension-latest.zip" "$LOCAL_TMP/index.html" "${SERVER_USER}@${SERVER_IP}:${REMOTE_BASE}/"
 
 log "Synchronisiere entpackten Ordner (löscht dort veraltete Dateien aus einer Vorversion mit)..."
 sshpass -p "${SERVER_PASSWORD}" rsync -az --delete -e "$RSYNC_SSH" \
